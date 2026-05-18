@@ -139,6 +139,22 @@ cells.append(md("""#### Interpretación Fase 0
 Con el porcentaje de IDs con más de un registro se fija `RAMA_TEMPORAL`, variable usada en deduplicación (Fase 1) y en minería de secuencias (Fase 4). Si la Rama B tiene pocas series temporales, en Fase 4 se compararán dimensiones de agrupación (`cohorte`, `programa`, etc.).
 """))
 
+cells.append(md("""## Presentación — Fase 0
+
+**En una frase:** Antes de limpiar o modelar, decidimos si el dataset describe **la evolución de cada estudiante** o un **corte transversal** de la población.
+
+**Qué hicimos:** Contamos cuántos registros tiene cada `id`. Si pocos estudiantes tienen más de un registro (menos del 10% de los IDs), activamos la **Rama B (estático)**.
+
+**Qué muestran los números (última ejecución):** Solo alrededor del **1%** de los estudiantes tiene más de una fila. Por eso el análisis usa **un registro por participante** y, en la parte temporal, **promedios por grupo** (cohorte), no trayectorias individuales.
+
+**Qué decir en la diapositiva:**
+- El dataset es principalmente una **foto** de cada estudiante, no un seguimiento largo en el tiempo.
+- Esa decisión evita duplicar personas y define cómo se construyen las series en la Fase 4.
+- Es un paso metodológico obligatorio: sin él, las fases siguientes serían incoherentes.
+
+**Puente a la Fase 1:** Con Rama B fijada, la limpieza elimina duplicados por `id` y prepara una tabla única (`df_limpio`) para clustering y reglas.
+"""))
+
 # ========== FASE 1 ==========
 cells.append(md("""---
 # Fase 1 — Preprocesamiento avanzado
@@ -461,6 +477,26 @@ cells.append(md("""### Resumen ejecutivo — Fase 1
 - Variables `_scaled` listas para DBSCAN; **`target_alto_puntaje`** y **`grupo_edad`** para ECLAT.
 """))
 
+cells.append(md("""## Presentación — Fase 1
+
+**En una frase:** Convertimos datos crudos en una tabla confiable, comparable y lista para descubrir patrones.
+
+**Qué hicimos (en lenguaje simple):**
+1. **Nombres y formatos** unificados (fechas, sí/no, números).
+2. **Duplicados** en tres capas: por identificador, por estructura del registro y por variables clave.
+3. **Valores faltantes:** probamos media, mediana, moda y regresión; elegimos la estrategia que mejor preservó la información.
+4. **Variables nuevas:** edad, grupos de edad, brecha entre fechas, y **`target_alto_puntaje`** (estudiante en el **25% superior** de puntajes).
+
+**Qué muestran los números:** Tras la limpieza quedan del orden de **~30 800 registros** (uno por estudiante en Rama B). El objetivo `target_alto_puntaje=1` marca a quienes están en el cuartil superior de rendimiento; lo usaremos en las reglas de asociación, no como predicción causal.
+
+**Qué decir en la diapositiva:**
+- Sin buen preprocesamiento, los “grupos” del clustering serían artefactos de datos sucios.
+- La imputación y la deduplicación están documentadas paso a paso (como en el taller).
+- `df_limpio` es la **tabla maestra** que alimenta clustering, reglas y series.
+
+**Puente a la Fase 2:** Con columnas escaladas (`puntaje`, `nivel`, `estrato`, `edad`, brecha temporal), buscamos **perfiles naturales** de estudiantes con DBSCAN.
+"""))
+
 # ========== FASE 2 DBSCAN ==========
 cells.append(md("""---
 ## Fase 2 — Segmentación DBSCAN
@@ -630,6 +666,57 @@ cells.append(md("""### 6.7 Resumen ejecutivo — Fase 2
 DBSCAN asignó `cluster_dbscan` a cada registro. El perfil por cluster enlaza segmentación con rendimiento (`puntaje`, `target_alto_puntaje`). Si la silueta es baja, las reglas ECLAT aún pueden usar `cluster_dbscan` como item categórico, interpretando clusters como aproximación descriptiva.
 """))
 
+cells.append(md("""## Presentación — Fase 2
+
+**En una frase:** Agrupamos estudiantes con perfiles parecidos en puntaje, nivel, estrato, edad y brecha temporal, y señalamos casos que no encajan en ningún grupo.
+
+**Glosario rápido (para audiencia general):**
+
+| Término | Significado sencillo |
+|---------|---------------------|
+| **DBSCAN** | Algoritmo que forma grupos por densidad (vecinos cercanos en las variables escaladas). |
+| **eps** | Qué tan “cerca” deben estar dos estudiantes para considerarse del mismo grupo (se eligió con el gráfico de K-distancia / codo). |
+| **Silueta** (~0,74) | Qué tan bien separados quedaron los grupos (entre 0 y 1; **>0,5** suele considerarse bueno). |
+| **Ruido** | Registros atípicos que no pertenecen a ningún cluster (aquí: **8** personas). |
+
+**Lectura de los clusters (última ejecución):**
+
+| Cluster | Nombre sugerido | Tamaño | Puntaje medio | Nivel medio | % alto puntaje | Mensaje oral |
+|---------|-----------------|--------|---------------|-------------|----------------|--------------|
+| `cluster_0` | **Perfil mayoritario** | ~30 495 (~99%) | ~62 | ~1 | ~73% | Casi toda la población; rendimiento intermedio en puntaje numérico. |
+| `cluster_2` | **Alto rendimiento** | 204 | ~86 | ~2 | 100% | Grupo pequeño con muy buen desempeño. |
+| `cluster_1` | **Élite académica** | 73 | ~92 | ~3 | 100% | Muy pocos estudiantes, puntajes y nivel máximos. |
+| `ruido` | **Atípicos** | 8 | — | — | — | No forzar interpretación; revisar manualmente si interesa. |
+
+**Qué decir en la diapositiva:**
+- No son “clases” oficiales del programa: son **segmentos descubiertos** por los datos.
+- La mayoría cae en un solo perfil (`cluster_0`); los otros dos son **nichos** de alto rendimiento.
+- El gráfico PCA y las barras muestran que los grupos se separan en puntaje y nivel.
+- Este `cluster_dbscan` se usará como **etiqueta más** en las reglas de la Fase 3.
+
+**Nota honesta:** Casi todas las reglas que mencionan “cluster” en ECLAT describen sobre todo al **perfil mayoritario**, no a los dos grupos pequeños de élite.
+
+**Puente a la Fase 3:** Preguntamos qué condiciones sociodemográficas y de cluster **aparecen junto** al alto puntaje (asociación, no causa).
+"""))
+
+cells.append(code("""# Propósito: tabla narrativa de clusters para presentación.
+NOMBRES_PERFIL = {
+    'cluster_0': 'Perfil mayoritario',
+    'cluster_1': 'Élite académica',
+    'cluster_2': 'Alto rendimiento',
+    'ruido': 'Atípicos',
+}
+if 'perfil_clusters' in dir():
+    tabla_presentacion = perfil_clusters.copy()
+    tabla_presentacion['nombre_perfil'] = tabla_presentacion.index.map(
+        lambda c: NOMBRES_PERFIL.get(c, str(c))
+    )
+    cols = ['nombre_perfil', 'n_registros', 'puntaje_medio', 'nivel_medio']
+    if 'pct_alto_puntaje' in tabla_presentacion.columns:
+        cols.append('pct_alto_puntaje')
+    display(tabla_presentacion[cols])
+"""))
+
 # ========== FASE 3 ECLAT ==========
 cells.append(md("""---
 ## Fase 3 — Reglas de asociación (ECLAT)
@@ -778,6 +865,35 @@ if 'cluster_dbscan' in df_limpio.columns:
 cells.append(md("""### 7.7 Resumen ejecutivo — Fase 3
 
 ECLAT integra sociodemografía, `cluster_dbscan` y `target_alto_puntaje`. Las reglas con mayor lift indican combinaciones de condiciones asociadas a alto desempeño o a perfil de ruido atípico.
+"""))
+
+cells.append(md("""## Presentación — Fase 3
+
+**En una frase:** Buscamos combinaciones frecuentes de características (género, región, acceso a internet, cluster, etc.) que **suelen aparecer junto** al alto puntaje.
+
+**Glosario rápido:**
+
+| Métrica | Significado sencillo | Ejemplo de lectura |
+|---------|---------------------|-------------------|
+| **Soporte** | Qué tan común es el patrón en toda la población. | Soporte 0,73 → el patrón aparece en ~73% de los registros. |
+| **Confianza** | Si se cumple A, probabilidad de que también se cumpla B. | “Si tiene internet y está en cluster_0, en X% también tiene alto puntaje.” |
+| **Lift** | Cuánto más probable es B cuando aparece A, respecto al azar. | Lift **> 1** = asociación positiva; **= 1** = independencia; **< 1** = asociación negativa. |
+
+**Qué muestran los números (última ejecución):**
+- Ítems muy frecuentes: pertenencia a **`cluster_0`**, tener **internet** y **computadora**, vivir en **Región 9**, y el propio **`target_alto_puntaje=1`**.
+- Las reglas con **mayor lift** destacan combinaciones que acompañan al alto desempeño más de lo que ocurriría por casualidad.
+- Parámetros del análisis: soporte mínimo **15%**, confianza **40%**, lift **1,2** (filtros para quedarnos con patrones relevantes).
+
+**Cómo leer una regla (ejemplo oral):**
+> “Cuando aparece *cluster mayoritario + internet*, la probabilidad de *alto puntaje* es mayor que en el resto de la población (lift > 1).”
+> Eso **no demuestra** que internet *cause* el buen puntaje; solo que **conviven** en los datos.
+
+**Qué decir en la diapositiva:**
+- ECLAT complementa el clustering: pasa de “grupos” a “frases” del tipo **si A y B, entonces suele C**.
+- Tecnología digital (PC, internet) y región aparecen entre los patrones más visibles.
+- Repetir siempre: **correlación ≠ causalidad**.
+
+**Puente a la Fase 4:** El tiempo se analiza aparte: como no hay historial por estudiante, vemos la **evolución del puntaje promedio por cohorte** a lo largo de las fechas de realización.
 """))
 
 # ========== FASE 4 SERIES ==========
@@ -961,6 +1077,38 @@ cells.append(md("""### Resumen ejecutivo — Fase 4
 - Similitud PAA + dendrograma identifica trayectorias parecidas; Lossy Counting resume sub-secuencias recurrentes (ej. mejoras Bajo→Medio→Alto).
 """))
 
+cells.append(md("""## Presentación — Fase 4
+
+**En una frase:** Describimos cómo cambia el **puntaje promedio** de cada cohorte en el tiempo, lo simplificamos (PAA + SAX) y buscamos trayectorias parecidas entre cohortes.
+
+**Glosario rápido:**
+
+| Término | Significado sencillo |
+|---------|---------------------|
+| **Serie temporal** | Secuencia de valores de puntaje ordenados por fecha (aquí: **una curva por cohorte**, no por estudiante). |
+| **PAA** | Comprimir la curva en pocos puntos representativos (ej. 5 segmentos). |
+| **SAX (Alto / Medio / Bajo)** | Convertir cada segmento en una etiqueta legible; los **umbrales son globales** (~56 y ~65 en escala PAA) para **comparar** cohortes entre sí. |
+| **Dendrograma / fcluster** | Agrupar cohortes con trayectorias parecidas. |
+| **Lossy Counting** | Patrones de evolución que se repiten (ej. *Bajo → Medio → Alto* = mejora gradual). |
+
+**Qué muestran los números (última ejecución):**
+- Se eligió agrupar por **cohorte** (12 series con al menos 3 puntos temporales).
+- Breakpoints SAX globales del corpus: aprox. **56** y **65** (terciles del conjunto PAA).
+- Ejemplos de secuencias: *Alto-Alto-Alto-Alto-Medio* (cohorte estable alta) vs. *Bajo-Medio-Bajo-Bajo-Bajo* (más irregular).
+- Clustering jerárquico: **5 grupos** de trayectorias similares entre las 12 cohortes.
+
+**Limitación importante (decirla en voz alta):**
+- Solo **12 cohortes** → resultados **exploratorios**; no extrapolar a toda la política del programa.
+- Rama B: no es la historia de cada alumno, sino la **tendencia colectiva** por grupo de inscripción.
+
+**Qué decir en la diapositiva:**
+- Mostrar una curva de puntaje por cohorte y su “traducción” SAX.
+- El heatmap de distancias resume qué cohortes se parecen.
+- Lossy Counting responde: “¿qué historias de mejora o caída se repiten?”
+
+**Puente al cierre:** Las cuatro fases cuentan una sola historia: datos limpios → perfiles de estudiantes → factores asociados al éxito → evolución temporal agregada.
+"""))
+
 # ========== CIERRE ==========
 cells.append(md("""---
 ## Conclusiones integradas
@@ -981,6 +1129,44 @@ cells.append(md("""---
 | Fase 2 | COMPLETADO |
 | Fase 3 | COMPLETADO |
 | Fase 4 | COMPLETADO |
+"""))
+
+cells.append(md("""---
+## Guion de exposición (15–20 min)
+
+Audiencia general. Ajusta el ritmo según preguntas; las cifras corresponden a la última ejecución del notebook.
+
+| Minutos | Bloque | Qué contar |
+|---------|--------|------------|
+| **0–2** | Contexto | Dataset de formación (sociodemografía + puntaje). Objetivo: entender perfiles, factores asociados y tendencias en el tiempo — **sin afirmar causalidad**. |
+| **2–4** | Fases 0–1 | Rama B: casi un registro por estudiante. Limpieza en capas, imputación elegida, **~30,8k** registros listos. **Alto puntaje** = percentil 75. |
+| **4–7** | Fase 2 | DBSCAN: **3 perfiles** + 8 atípicos. Silueta **0,74**. Nombres: mayoritario (~62 pts), alto rendimiento (~86), élite (~92). Mostrar PCA o barras. |
+| **7–11** | Fase 3 | ECLAT: soporte / confianza / lift. Patrones con internet, computadora, Región 9 y cluster mayoritario. Ejemplo de regla con lift > 1 hacia alto puntaje. |
+| **11–15** | Fase 4 | **12 cohortes**; SAX global; trayectorias Alto/Medio/Bajo; dendrograma. Admitir muestra pequeña y análisis **agregado**. |
+| **15–18** | Cierre | Hallazgos + **tres limitaciones**: (1) datos mayormente estáticos, (2) cluster_0 domina reglas, (3) pocas series temporales. Trabajo futuro: más evaluaciones por estudiante o más cohortes. |
+
+**Frase de cierre sugerida:** “Integramos limpieza, segmentación, reglas de asociación y secuencias temporales en un solo flujo; los números describen **patrones en los datos**, no recetas automáticas de intervención.”
+"""))
+
+cells.append(md("""## Preguntas frecuentes del jurado
+
+**¿Por qué DBSCAN y no K-means?**  
+DBSCAN no exige fijar de antemano el número de grupos, identifica **ruido** (atípicos) y encaja con la densidad de perfiles en variables escaladas.
+
+**¿Qué significa cada cluster en la vida real?**  
+Son combinaciones de puntaje, nivel, estrato, edad y brecha temporal. Los nombres narrativos (mayoritario, alto rendimiento, élite) resumen la tabla de perfil; no son categorías oficiales del programa.
+
+**¿Internet o la computadora “causan” mejor puntaje?**  
+No necesariamente. ECLAT muestra **coocurrencia**: esas variables aparecen a menudo junto al alto puntaje. Intervenciones requieren diseño experimental, no solo minería.
+
+**¿Por qué casi todos están en cluster_0?**  
+El algoritmo refleja que la mayoría de estudiantes comparten un perfil numérico similar; los grupos pequeños son **colas** de muy alto rendimiento.
+
+**¿Se puede confiar en las series temporales?**  
+Con **12 cohortes** el análisis es **ilustrativo**. Sirve para comparar trayectorias agregadas, no para predecir a un individuo.
+
+**¿Qué harías con más tiempo o datos?**  
+Más registros longitudinales por `id` (Rama A), más dimensiones de agrupación con series válidas, y validación externa de reglas en cohortes nuevas.
 """))
 
 nb = {
