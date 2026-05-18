@@ -281,20 +281,171 @@ def paa(serie, n_segments=5):
     return np.array([serie[idx].mean() for idx in indices])
 
 
-def sax(serie_paa, alphabet=None):
+def calcular_breakpoints_sax(series_paa_list, alphabet=None):
+    # Calcula breakpoints globales a partir de todos los valores PAA del corpus.
     if alphabet is None:
         alphabet = ['Bajo', 'Medio', 'Alto']
+    valores = np.concatenate([np.asarray(p, dtype=float).ravel() for p in series_paa_list if len(p) > 0])
+    if len(valores) == 0:
+        return np.array([])
     n_bins = len(alphabet)
+    if n_bins <= 1:
+        return np.array([])
+    percentiles = np.linspace(0, 100, n_bins + 1)[1:-1]
+    return np.percentile(valores, percentiles)
+
+
+def sax(serie_paa, breakpoints=None, alphabet=None):
+    # Discretiza PAA a simbolos; breakpoints deben ser globales para comparabilidad.
+    if alphabet is None:
+        alphabet = ['Bajo', 'Medio', 'Alto']
+    serie_paa = np.asarray(serie_paa, dtype=float)
     if len(serie_paa) == 0:
         return ''
-    percentiles = np.linspace(0, 100, n_bins + 1)[1:-1]
-    breakpoints = np.percentile(serie_paa, percentiles) if n_bins > 1 else []
+    if breakpoints is None or len(breakpoints) == 0:
+        breakpoints = calcular_breakpoints_sax([serie_paa], alphabet)
     if len(breakpoints) == 0:
         indices = np.zeros(len(serie_paa), dtype=int)
     else:
         indices = np.digitize(serie_paa, breakpoints)
-    indices = np.clip(indices, 0, n_bins - 1)
+    indices = np.clip(indices, 0, len(alphabet) - 1)
     return '-'.join([alphabet[i] for i in indices])
+
+
+def estimar_eps_kdistancia(distancias_k):
+    # Estima eps en el codo de la curva K-distancia (maxima curvatura por diferencias).
+    d = np.sort(np.asarray(distancias_k, dtype=float))[::-1]
+    if len(d) < 3:
+        return float(np.median(d)) if len(d) else 0.5
+    x = np.arange(len(d))
+    dy = np.diff(d)
+    d2y = np.diff(dy)
+    if len(d2y) == 0:
+        idx = int(len(d) * 0.9)
+    else:
+        idx = int(np.argmax(np.abs(d2y))) + 1
+    idx = min(max(idx, 1), len(d) - 1)
+    return float(d[idx])
+
+
+def seleccionar_eps_dbscan(X_scaled, eps_base, min_samples=5, k=5):
+    # Ajusta eps si hay demasiados clusters; elige menor Davies-Bouldin en rango razonable.
+    from sklearn.cluster import DBSCAN
+    from sklearn.metrics import davies_bouldin_score
+
+    candidatos = sorted(set([
+        eps_base * f for f in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]
+    ] if eps_base > 0 else [0.3, 0.5, 0.7, 1.0]))
+    mejor = {'eps': eps_base, 'labels': None, 'davies': np.inf, 'n_clusters': 0}
+
+    for eps in candidatos:
+        labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(X_scaled)
+        mask = labels != -1
+        n_cl = len(set(labels[mask])) if mask.any() else 0
+        pct_ruido = (labels == -1).mean() * 100
+        if n_cl < 2 or n_cl > 15 or pct_ruido > 35:
+            continue
+        davies = davies_bouldin_score(X_scaled[mask], labels[mask])
+        if davies < mejor['davies']:
+            mejor = {'eps': eps, 'labels': labels, 'davies': davies, 'n_clusters': n_cl}
+
+    if mejor['labels'] is None:
+        labels = DBSCAN(eps=eps_base, min_samples=min_samples).fit_predict(X_scaled)
+        mejor = {
+            'eps': eps_base,
+            'labels': labels,
+            'davies': np.nan,
+            'n_clusters': len(set(labels[labels != -1])),
+        }
+    return mejor
+
+
+def preparar_features_clustering(df, columnas_base=None):
+    # Prepara matriz escalada para DBSCAN con columnas CONTEXT.
+    from sklearn.preprocessing import StandardScaler
+
+    if columnas_base is None:
+        columnas_base = ['puntaje', 'nivel', 'estrato', 'edad', 'brecha_registro_realizacion']
+    df_num = asegurar_numericos(df, columnas_base)
+    cols_scaled = []
+    for col in columnas_base:
+        if col not in df_num.columns:
+            continue
+        s = df_num[col].astype(float)
+        if s.notna().sum() == 0:
+            continue
+        med = s.median()
+        s = s.fillna(med)
+        ss = StandardScaler()
+        nombre = f'{col}_scaled'
+        df_num[nombre] = ss.fit_transform(s.values.reshape(-1, 1)).ravel()
+        cols_scaled.append(nombre)
+    X = df_num[cols_scaled].astype(float).values
+    return df_num, cols_scaled, X
+
+
+def elegir_dimension_temporal(df, candidatos=None, min_puntos=3):
+    # Compara dimensiones de agrupacion para series agregadas Rama B.
+    if candidatos is None:
+        candidatos = ['cohorte', 'programa_agrupado', 'programa', 'lote', 'region']
+    candidatos = [c for c in candidatos if c in df.columns]
+    filas = []
+    df_ts = df.dropna(subset=['puntaje', 'fecha_realizacion']).copy()
+    for col in candidatos:
+        ag = (
+            df_ts.groupby([col, 'fecha_realizacion'])['puntaje']
+            .mean()
+            .reset_index()
+            .sort_values([col, 'fecha_realizacion'])
+        )
+        series = ag.groupby(col)['puntaje'].apply(list)
+        n_validas = (series.apply(len) >= min_puntos).sum()
+        long_media = series.apply(len).mean() if len(series) else 0
+        filas.append({
+            'dimension': col,
+            'series_validas': int(n_validas),
+            'longitud_media': round(long_media, 2),
+        })
+    tabla = pd.DataFrame(filas).sort_values(
+        ['series_validas', 'longitud_media'], ascending=False,
+    )
+    mejor = tabla.iloc[0]['dimension'] if not tabla.empty else candidatos[0]
+    return mejor, tabla
+
+
+def construir_series_df(df, rama, grupo_col=None, min_puntos=3):
+    # Construye series_df segun Rama A (por id) o B (agregado por grupo).
+    df_ts = df.dropna(subset=['puntaje']).copy()
+    if rama == 'A':
+        df_ts = df_ts.dropna(subset=['fecha_realizacion'])
+        out = (
+            df_ts.sort_values(['id', 'fecha_realizacion'])
+            .groupby('id')['puntaje']
+            .apply(list)
+            .reset_index()
+            .rename(columns={'puntaje': 'serie_puntaje'})
+        )
+        out = out[out['serie_puntaje'].apply(len) >= min_puntos]
+        out['grupo'] = out['id'].astype(str)
+    else:
+        if grupo_col is None:
+            grupo_col, _ = elegir_dimension_temporal(df_ts)
+        df_ts = df_ts.dropna(subset=['fecha_realizacion'])
+        ag = (
+            df_ts.groupby([grupo_col, 'fecha_realizacion'])['puntaje']
+            .mean()
+            .reset_index()
+            .sort_values([grupo_col, 'fecha_realizacion'])
+        )
+        out = (
+            ag.groupby(grupo_col)['puntaje']
+            .apply(list)
+            .reset_index()
+            .rename(columns={'puntaje': 'serie_puntaje', grupo_col: 'grupo'})
+        )
+        out = out[out['serie_puntaje'].apply(len) >= min_puntos]
+        out['id'] = out['grupo'].astype(str)
+    return out, grupo_col if rama == 'B' else 'id'
 
 
 def extraer_subsecuencias(secuencias, longitud):

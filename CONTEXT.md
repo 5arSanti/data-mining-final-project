@@ -797,21 +797,28 @@ plt.title('Trayectorias de Puntaje Académico')
 ║           BITÁCORA DE AUTOCONTEXTUALIZACIÓN                  ║
 ╠══════════════════════════════════════════════════════════════╣
 ║  [COMPLETADO ✅] FASE 0: Diagnóstico de Granularidad         ║
-║             Rama B (estático, ~1% IDs múltiples) en main.ipynb ║
+║             Rama B (estático, ~1% IDs múltiples)             ║
 ╠══════════════════════════════════════════════════════════════╣
 ║  [COMPLETADO ✅] FASE 1: Preprocesamiento Avanzado           ║
-║             df_limpio, target_alto_puntaje, *_scaled           ║
+║             Documentación granular (#### por subpaso);       ║
+║             duplicados/imputación en celdas separadas        ║
 ╠══════════════════════════════════════════════════════════════╣
 ║  [COMPLETADO ✅] FASE 2: Clustering DBSCAN                  ║
-║             cluster_dbscan inyectado + métricas + gráficos   ║
+║             eps por codo K-distancia + rejilla Davies-Bouldin║
+║             3 clusters, silueta ~0.74, estrato incluido      ║
+║             perfil cluster_dbscan por puntaje/nivel/estrato  ║
 ╠══════════════════════════════════════════════════════════════╣
 ║  [COMPLETADO ✅] FASE 3: Reglas de Asociación ECLAT          ║
-║             rules_df, freq_df, visualizaciones               ║
+║             Subpasos 7.1–7.7 documentados; rules_df + viz    ║
 ╠══════════════════════════════════════════════════════════════╣
 ║  [COMPLETADO ✅] FASE 4: Series de Tiempo y Secuencias       ║
-║             PAA, SAX, similitud, Lossy Counting              ║
+║             elegir_dimension_temporal → cohorte (12 series)  ║
+║             SAX breakpoints globales; fcluster trayectorias  ║
+║             Lossy Counting sobre secuencias SAX comparables  ║
 ╚══════════════════════════════════════════════════════════════╝
 ```
+
+**Última ejecución (`main.ipynb`, 92 celdas):** pipeline end-to-end sin errores. Mejoras de coherencia respecto a la versión anterior: (1) DBSCAN dejó de usar percentil 90 fijo y 94 clusters con silueta negativa; (2) SAX usa percentiles globales del corpus PAA, no por serie; (3) Fase 4 muestra tabla comparativa de dimensiones temporales antes de construir `series_df`. **Limitación conocida:** solo 12 series válidas por `cohorte` — interpretar dendrograma/Lossy con cautela (CONTEXT §10).
 
 **Estados posibles:** `[PENDIENTE]` → `[EN PROGRESO]` → `[COMPLETADO ✅]` → `[BLOQUEADO ⚠️]`
 
