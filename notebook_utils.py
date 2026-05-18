@@ -336,10 +336,14 @@ def seleccionar_eps_dbscan(X_scaled, eps_base, min_samples=5, k=5):
     candidatos = sorted(set([
         eps_base * f for f in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]
     ] if eps_base > 0 else [0.3, 0.5, 0.7, 1.0]))
-    mejor = {'eps': eps_base, 'labels': None, 'davies': np.inf, 'n_clusters': 0}
+    mejor = {
+        'eps': eps_base, 'labels': None, 'davies': np.inf,
+        'n_clusters': 0, 'dbscan_obj': None,
+    }
 
     for eps in candidatos:
-        labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(X_scaled)
+        dbscan = DBSCAN(eps=eps, min_samples=min_samples)
+        labels = dbscan.fit_predict(X_scaled)
         mask = labels != -1
         n_cl = len(set(labels[mask])) if mask.any() else 0
         pct_ruido = (labels == -1).mean() * 100
@@ -347,15 +351,20 @@ def seleccionar_eps_dbscan(X_scaled, eps_base, min_samples=5, k=5):
             continue
         davies = davies_bouldin_score(X_scaled[mask], labels[mask])
         if davies < mejor['davies']:
-            mejor = {'eps': eps, 'labels': labels, 'davies': davies, 'n_clusters': n_cl}
+            mejor = {
+                'eps': eps, 'labels': labels, 'davies': davies,
+                'n_clusters': n_cl, 'dbscan_obj': dbscan,
+            }
 
     if mejor['labels'] is None:
-        labels = DBSCAN(eps=eps_base, min_samples=min_samples).fit_predict(X_scaled)
+        dbscan = DBSCAN(eps=eps_base, min_samples=min_samples)
+        labels = dbscan.fit_predict(X_scaled)
         mejor = {
             'eps': eps_base,
             'labels': labels,
             'davies': np.nan,
             'n_clusters': len(set(labels[labels != -1])),
+            'dbscan_obj': dbscan,
         }
     return mejor
 

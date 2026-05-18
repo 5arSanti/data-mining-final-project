@@ -182,6 +182,39 @@ df.info()
 display(df.describe(include='all').T.head(15))
 """))
 
+cells.append(code("""# Propósito: análisis exploratorio visual antes de la limpieza.
+fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+for ax, col in zip(axes, ['puntaje', 'nivel', 'estrato']):
+    if col in df.columns:
+        df[col].hist(bins=25, ax=ax, color='steelblue', edgecolor='white')
+        ax.set_title(f'Distribución: {col}')
+        ax.set_xlabel(col)
+plt.suptitle('Distribución de variables numéricas (datos crudos)', fontweight='bold')
+plt.tight_layout()
+plt.show()
+
+fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+for ax, col in zip(axes, ['genero', 'region', 'modalidad']):
+    if col in df.columns:
+        vc = df[col].value_counts().head(10)
+        vc.plot(kind='bar', ax=ax, color='teal', edgecolor='white')
+        ax.set_title(f'{col} (top 10)')
+        ax.tick_params(axis='x', rotation=45)
+plt.suptitle('Variables categóricas principales', fontweight='bold')
+plt.tight_layout()
+plt.show()
+
+cols_corr = [c for c in ['puntaje', 'nivel', 'estrato'] if c in df.columns]
+if len(cols_corr) >= 2:
+    df_num_corr = df[cols_corr].apply(pd.to_numeric, errors='coerce')
+    plt.figure(figsize=(6, 4))
+    sns.heatmap(df_num_corr.corr(), annot=True, fmt='.2f',
+                cmap='coolwarm', vmin=-1, vmax=1, linewidths=0.5)
+    plt.title('Correlación entre variables numéricas (datos crudos)')
+    plt.tight_layout()
+    plt.show()
+"""))
+
 cells.append(md("""### 1.3 Eliminación de duplicados
 
 Se aplican **tres capas** secuenciales, como en el Taller de Preprocesamiento. Cada capa elimina un tipo distinto de redundancia.
@@ -350,6 +383,15 @@ for col in df_regresion.columns:
         if moda.size > 0:
             df_regresion[col] = df_regresion[col].fillna(moda.iloc[0])
 print('df_regresion — nulos totales:', df_regresion.isnull().sum().sum())
+
+# Propósito: reporte de imputación por regresión logística.
+print('Columnas imputadas por regresión logística:')
+for col in columnas_binarias_objetivo:
+    if col in df_regresion.columns:
+        n_imputados = df_cleaned[col].isnull().sum()
+        n_final = df_regresion[col].isnull().sum()
+        if n_imputados > 0:
+            print(f'  {col}: {n_imputados} nulos → {n_final} restantes ({n_imputados - n_final} imputados)')
 """))
 
 cells.append(md("""#### 1.5.5 Comparativa de estrategias de imputación
@@ -367,6 +409,32 @@ if not tabla_comparativa.empty:
     )
     g.fig.suptitle('Comparativa de medias por estrategia de imputación', y=1.02)
     plt.show()
+
+# Propósito: comparar distribución de puntaje antes y después de imputación.
+fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+axes[0].hist(df_cleaned['puntaje'].dropna(), bins=30, alpha=0.6,
+             color='gray', label='Original (con nulos)')
+axes[0].hist(df_media['puntaje'], bins=30, alpha=0.5,
+             color='steelblue', label='Imputación media')
+axes[0].hist(df_mediana['puntaje'], bins=30, alpha=0.5,
+             color='orange', label='Imputación mediana')
+axes[0].set_title('Puntaje: Original vs Media vs Mediana')
+axes[0].legend()
+
+axes[1].hist(df_cleaned['puntaje'].dropna(), bins=30, alpha=0.6,
+             color='gray', label='Original (con nulos)')
+axes[1].hist(df_regresion['puntaje'], bins=30, alpha=0.5,
+             color='green', label='Imputación regresión')
+axes[1].hist(df_moda['puntaje'], bins=30, alpha=0.5,
+             color='red', label='Imputación moda')
+axes[1].set_title('Puntaje: Original vs Regresión vs Moda')
+axes[1].legend()
+
+plt.suptitle('Impacto de estrategias de imputación en distribución de puntaje',
+             fontweight='bold')
+plt.tight_layout()
+plt.show()
 """))
 
 cells.append(md("""**Decisión:** se adopta `df_regresion` por coherencia con correlaciones entre variables (Taller de Preprocesamiento).
@@ -414,6 +482,20 @@ for col in cols_escalar:
     df_limpio[f'{col}_scaled'] = StandardScaler().fit_transform(vals)
 
 print('Columnas escaladas:', [c for c in df_limpio.columns if c.endswith('_scaled')])
+
+# Propósito: validación de viabilidad de brecha_registro_realizacion.
+if 'brecha_registro_realizacion' in df_limpio.columns:
+    n_nulos_brecha = df_limpio['brecha_registro_realizacion'].isnull().sum()
+    pct_nulos_brecha = n_nulos_brecha / len(df_limpio) * 100
+    negativos_brecha = (df_limpio['brecha_registro_realizacion'] < 0).sum()
+
+    print('brecha_registro_realizacion:')
+    print(f'  Nulos: {n_nulos_brecha} ({pct_nulos_brecha:.1f}%)')
+    print(f'  Negativos (inconsistencia temporal): {negativos_brecha}')
+    print(f'  Media: {df_limpio["brecha_registro_realizacion"].mean():.1f} días')
+
+    if pct_nulos_brecha > 50:
+        print('  ⚠️  Más del 50% de nulos — se excluirá del clustering automáticamente')
 """))
 
 cells.append(md("""### 1.8 Ingeniería de características
@@ -468,6 +550,17 @@ plt.title('Distribución de puntaje (df_limpio)')
 plt.xlabel('Puntaje')
 plt.tight_layout()
 plt.show()
+
+# Propósito: verificación final de criterio de salida Fase 1.
+nulos_finales = df_limpio.isnull().sum()
+cols_con_nulos = nulos_finales[nulos_finales > 0]
+
+if cols_con_nulos.empty:
+    print('✅ CRITERIO DE SALIDA FASE 1 CUMPLIDO: df_limpio sin valores faltantes.')
+else:
+    print('⚠️  Columnas con nulos residuales (no bloquean el pipeline):')
+    display(cols_con_nulos.to_frame('nulos_residuales'))
+    print('   Estas columnas serán excluidas automáticamente en clustering y ECLAT.')
 """))
 
 cells.append(md("""### Resumen ejecutivo — Fase 1
@@ -558,9 +651,7 @@ resultado_db = seleccionar_eps_dbscan(
 )
 labels = resultado_db['labels']
 eps_final = resultado_db['eps']
-
-dbscan = DBSCAN(eps=eps_final, min_samples=min_samples_elegido)
-dbscan.fit(X_scaled)
+dbscan_obj = resultado_db['dbscan_obj']
 
 df_limpio['cluster_dbscan'] = labels.astype(str)
 df_limpio['cluster_dbscan'] = df_limpio['cluster_dbscan'].replace({'-1': 'ruido'})
@@ -570,6 +661,28 @@ df_limpio['cluster_dbscan'] = df_limpio['cluster_dbscan'].apply(
 
 print(f'eps final: {eps_final:.4f}')
 print(f'Clusters (sin ruido): {resultado_db["n_clusters"]}')
+
+# Propósito: documentar búsqueda en rejilla de eps.
+if eps_final != eps_codo:
+    print(f'\\n📌 Ajuste de eps:')
+    print(f'   eps del codo visual:  {eps_codo:.4f}')
+    print(f'   eps seleccionado:     {eps_final:.4f} (menor Davies-Bouldin)')
+    print(f'   Davies-Bouldin final: {resultado_db["davies"]:.4f}')
+    print(f'   Clusters resultantes: {resultado_db["n_clusters"]}')
+else:
+    print(f'\\n📌 eps del codo ({eps_codo:.4f}) fue confirmado como óptimo.')
+
+candidatos_log = []
+for factor in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]:
+    eps_c = eps_codo * factor
+    lab_c = DBSCAN(eps=eps_c, min_samples=min_samples_elegido).fit_predict(X_scaled)
+    n_c = len(set(lab_c[lab_c != -1]))
+    pct_r = (lab_c == -1).mean() * 100
+    candidatos_log.append({
+        'eps_factor': f'×{factor}', 'eps': round(eps_c, 4),
+        'n_clusters': n_c, 'pct_ruido': round(pct_r, 1),
+    })
+display(pd.DataFrame(candidatos_log))
 """))
 
 cells.append(md("""### 6.4 Métricas de evaluación
@@ -580,7 +693,7 @@ cells.append(code("""# Propósito: métricas de evaluación DBSCAN.
 mask_no_ruido = labels != -1
 n_clusters = len(set(labels[mask_no_ruido])) if mask_no_ruido.any() else 0
 n_ruido = (labels == -1).sum()
-n_core = len(dbscan.core_sample_indices_)
+n_core = len(dbscan_obj.core_sample_indices_)
 n_border = mask_no_ruido.sum() - n_core
 pct_ruido = n_ruido / len(labels) * 100
 
@@ -661,6 +774,34 @@ perfil_clusters = perfil_clusters.sort_values('n_registros', ascending=False)
 display(perfil_clusters.head(15))
 """))
 
+cells.append(code("""# Propósito: perfil sociodemográfico por cluster (puente Fase 2 → Fase 3).
+cols_socio = [c for c in ['genero', 'region', 'modalidad', 'tiene_internet',
+                           'tiene_computadora', 'trabaja_actualmente', 'estrato']
+              if c in df_limpio.columns]
+
+if cols_socio:
+    fig, axes = plt.subplots(2, min(3, len(cols_socio)), figsize=(16, 9))
+    axes = axes.ravel() if len(cols_socio) > 1 else [axes]
+
+    for ax, col in zip(axes, cols_socio[:6]):
+        pivot = (df_limpio.groupby(['cluster_dbscan', col])
+                 .size()
+                 .reset_index(name='n')
+                 .pivot(index=col, columns='cluster_dbscan', values='n')
+                 .fillna(0))
+        pivot_norm = pivot.div(pivot.sum(axis=0), axis=1)
+        pivot_norm.plot(kind='bar', ax=ax, colormap='Set2', edgecolor='white', legend=False)
+        ax.set_title(f'Distribución de {col} por cluster')
+        ax.tick_params(axis='x', rotation=30)
+        ax.set_ylabel('Proporción')
+
+    handles, labels_leg = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels_leg, loc='upper right', title='Cluster', fontsize=9)
+    plt.suptitle('Perfil sociodemográfico por cluster DBSCAN', fontweight='bold')
+    plt.tight_layout()
+    plt.show()
+"""))
+
 cells.append(md("""### 6.7 Resumen ejecutivo — Fase 2
 
 DBSCAN asignó `cluster_dbscan` a cada registro. El perfil por cluster enlaza segmentación con rendimiento (`puntaje`, `target_alto_puntaje`). Si la silueta es baja, las reglas ECLAT aún pueden usar `cluster_dbscan` como item categórico, interpretando clusters como aproximación descriptiva.
@@ -676,17 +817,10 @@ cells.append(md("""## Presentación — Fase 2
 |---------|---------------------|
 | **DBSCAN** | Algoritmo que forma grupos por densidad (vecinos cercanos en las variables escaladas). |
 | **eps** | Qué tan “cerca” deben estar dos estudiantes para considerarse del mismo grupo (se eligió con el gráfico de K-distancia / codo). |
-| **Silueta** (~0,74) | Qué tan bien separados quedaron los grupos (entre 0 y 1; **>0,5** suele considerarse bueno). |
-| **Ruido** | Registros atípicos que no pertenecen a ningún cluster (aquí: **8** personas). |
+| **Silueta** | Qué tan bien separados quedaron los grupos (entre 0 y 1; **>0,5** suele considerarse bueno). Ver tabla dinámica abajo. |
+| **Ruido** | Registros atípicos que no pertenecen a ningún cluster. |
 
-**Lectura de los clusters (última ejecución):**
-
-| Cluster | Nombre sugerido | Tamaño | Puntaje medio | Nivel medio | % alto puntaje | Mensaje oral |
-|---------|-----------------|--------|---------------|-------------|----------------|--------------|
-| `cluster_0` | **Perfil mayoritario** | ~30 495 (~99%) | ~62 | ~1 | ~73% | Casi toda la población; rendimiento intermedio en puntaje numérico. |
-| `cluster_2` | **Alto rendimiento** | 204 | ~86 | ~2 | 100% | Grupo pequeño con muy buen desempeño. |
-| `cluster_1` | **Élite académica** | 73 | ~92 | ~3 | 100% | Muy pocos estudiantes, puntajes y nivel máximos. |
-| `ruido` | **Atípicos** | 8 | — | — | — | No forzar interpretación; revisar manualmente si interesa. |
+**Lectura de los clusters:** ver la celda siguiente (`perfil_clusters` + nombres narrativos), generada desde la ejecución actual.
 
 **Qué decir en la diapositiva:**
 - No son “clases” oficiales del programa: son **segmentos descubiertos** por los datos.
@@ -699,22 +833,36 @@ cells.append(md("""## Presentación — Fase 2
 **Puente a la Fase 3:** Preguntamos qué condiciones sociodemográficas y de cluster **aparecen junto** al alto puntaje (asociación, no causa).
 """))
 
-cells.append(code("""# Propósito: tabla narrativa de clusters para presentación.
+cells.append(code("""# Propósito: tabla de presentación dinámica de clusters.
 NOMBRES_PERFIL = {
     'cluster_0': 'Perfil mayoritario',
     'cluster_1': 'Élite académica',
     'cluster_2': 'Alto rendimiento',
     'ruido': 'Atípicos',
 }
-if 'perfil_clusters' in dir():
-    tabla_presentacion = perfil_clusters.copy()
-    tabla_presentacion['nombre_perfil'] = tabla_presentacion.index.map(
-        lambda c: NOMBRES_PERFIL.get(c, str(c))
+if 'perfil_clusters' in dir() and not perfil_clusters.empty:
+    tabla_pres = perfil_clusters.copy()
+    tabla_pres['nombre_perfil'] = tabla_pres.index.map(
+        lambda c: NOMBRES_PERFIL.get(c, f'Cluster {c}')
     )
-    cols = ['nombre_perfil', 'n_registros', 'puntaje_medio', 'nivel_medio']
-    if 'pct_alto_puntaje' in tabla_presentacion.columns:
-        cols.append('pct_alto_puntaje')
-    display(tabla_presentacion[cols])
+
+    def describir_cluster(row):
+        p = row.get('puntaje_medio', 0)
+        if p >= 85:
+            return 'Élite académica'
+        if p >= 70:
+            return 'Alto rendimiento'
+        if p >= 50:
+            return 'Perfil base'
+        return 'Bajo rendimiento'
+
+    tabla_pres['descripcion'] = tabla_pres.apply(describir_cluster, axis=1)
+    display(tabla_pres)
+
+    if 'sil' in dir():
+        print(f'\\nCoeficiente de Silueta global: {sil:.4f}')
+        calidad = 'excelente' if sil > 0.7 else 'buena' if sil > 0.5 else 'moderada'
+        print(f'Interpretación: separación {calidad} entre clusters.')
 """))
 
 # ========== FASE 3 ECLAT ==========
@@ -794,6 +942,43 @@ if not rules_df.empty:
     display(reglas_alto.head(8))
     print('--- Reglas → ruido DBSCAN ---')
     display(reglas_ruido.head(8))
+
+    soporte_maximo_ruido = (df_limpio['cluster_dbscan'] == 'ruido').sum() / len(df_limpio)
+    n_ruido_reg = (df_limpio['cluster_dbscan'] == 'ruido').sum()
+    print(f'\\n⚠️  Nota metodológica:')
+    print(f'   cluster_dbscan=ruido tiene {n_ruido_reg} registros')
+    print(f'   Soporte máximo posible: {soporte_maximo_ruido:.5f}')
+    print(f'   MIN_SUPPORT = {MIN_SUPPORT} → Las reglas de ruido son matemáticamente imposibles.')
+    print(f'   Esto es coherente: el ruido DBSCAN es, por definición, infrecuente.')
+
+    ruido_df = df_limpio[df_limpio['cluster_dbscan'] == 'ruido']
+    print('Perfil de registros atípicos (ruido DBSCAN):')
+    cols_perfil = ['puntaje', 'nivel', 'estrato', 'edad', 'target_alto_puntaje']
+    cols_perfil = [c for c in cols_perfil if c in ruido_df.columns]
+    if not ruido_df.empty:
+        display(ruido_df[cols_perfil].describe().round(2))
+        display(ruido_df[['id'] + cols_perfil].head(8))
+
+# Propósito: interpretación dinámica de las top 5 reglas por lift.
+if not rules_df.empty:
+    print('\\n📋 TOP 5 REGLAS MÁS RELEVANTES (ordenadas por Lift):')
+    print('=' * 70)
+    for i, (_, r) in enumerate(rules_df.head(5).iterrows(), 1):
+        print(f'\\n  Regla {i}:')
+        print(f'  SI aparece:  {r["antecedent"]}')
+        print(f'  ENTONCES:    {r["consequent"]}')
+        print(f'  ├─ Soporte:   {r["support"]:.1%} (presente en {r["support"]*100:.1f}% de registros)')
+        print(f'  ├─ Confianza: {r["confidence"]:.1%} (probabilidad condicional)')
+        print(f'  └─ Lift:      {r["lift"]:.2f}x más probable que al azar')
+        if r['lift'] > 2:
+            nivel = 'asociación muy fuerte'
+        elif r['lift'] > 1.5:
+            nivel = 'asociación notable'
+        else:
+            nivel = 'asociación moderada'
+        print(f'     → {nivel.upper()}')
+    print('=' * 70)
+    print('\\n⚠️  Recordatorio: estas reglas describen coocurrencia, no causalidad.')
 """))
 
 cells.append(md("""### 7.5 Visualizaciones de reglas
@@ -833,6 +1018,45 @@ else:
     plt.suptitle('Distribución de métricas de reglas')
     plt.tight_layout()
     plt.show()
+
+# Propósito: red de afinidad entre antecedentes y consecuentes (top 25 reglas por affinity).
+if not rules_df.empty:
+    top_net = rules_df.head(min(25, len(rules_df)))
+    graph = nx.DiGraph()
+
+    for _, row in top_net.iterrows():
+        ant = row['antecedent'][:25]
+        con = row['consequent'][:20]
+        lift = row['lift']
+        graph.add_edge(ant, con, weight=lift)
+
+    plt.figure(figsize=(16, 10))
+    pos = nx.spring_layout(graph, seed=42, k=2.5)
+
+    nodos_con = set(top_net['consequent'].str[:20].tolist())
+    nodos_ant = set(top_net['antecedent'].str[:25].tolist()) - nodos_con
+
+    nx.draw_networkx_nodes(graph, pos, nodelist=list(nodos_ant),
+                           node_size=1200, node_color='#AED6F1', alpha=0.9)
+    nx.draw_networkx_nodes(graph, pos, nodelist=list(nodos_con),
+                           node_size=1500, node_color='#A9DFBF', alpha=0.9)
+    nx.draw_networkx_labels(graph, pos, font_size=7.5)
+
+    edge_weights = [graph[u][v]['weight'] * 1.5 for u, v in graph.edges()]
+    nx.draw_networkx_edges(graph, pos, width=edge_weights, edge_color='#7F8C8D',
+                           arrows=True, alpha=0.7, arrowsize=15)
+
+    plt.title('Red de afinidad — Top 25 reglas (→ = antecedente implica consecuente, grosor = Lift)',
+              fontsize=13)
+    plt.legend(handles=[
+        plt.scatter([], [], c='#AED6F1', s=150, label='Antecedente'),
+        plt.scatter([], [], c='#A9DFBF', s=150, label='Consecuente'),
+    ], loc='upper right', fontsize=9)
+    plt.axis('off')
+    plt.tight_layout()
+    plt.show()
+else:
+    print('Sin reglas suficientes para construir red de afinidad.')
 """))
 
 cells.append(md("""### 7.6 ECLAT segmentado
@@ -909,6 +1133,39 @@ cells.append(md("""### 8.1 Estructuración temporal y diagnóstico de cobertura
 
 **Rama activa:** según `RAMA_TEMPORAL`. En Rama B se compara cuántas series válidas (≥3 puntos) produce cada dimensión de agrupación.
 """))
+cells.append(code("""# Propósito: exploración temporal previa a construcción de series.
+if 'fecha_realizacion' in df_limpio.columns:
+    df_temp = df_limpio.dropna(subset=['fecha_realizacion', 'puntaje'])
+
+    plt.figure(figsize=(12, 4))
+    df_temp['fecha_realizacion'].dt.to_period('M').value_counts().sort_index().plot(
+        kind='bar', color='purple', alpha=0.8, edgecolor='white')
+    plt.title('Distribución de registros por mes de realización')
+    plt.xlabel('Mes')
+    plt.ylabel('N° de registros')
+    plt.xticks(rotation=45)
+    plt.tight_layout()
+    plt.show()
+
+    df_temp = df_temp.copy()
+    df_temp['anio_mes'] = df_temp['fecha_realizacion'].dt.to_period('M')
+    evolucion = df_temp.groupby('anio_mes')['puntaje'].agg(['mean', 'std']).reset_index()
+
+    plt.figure(figsize=(12, 4))
+    plt.plot(evolucion['anio_mes'].astype(str), evolucion['mean'],
+             'o-', color='navy', linewidth=2, label='Puntaje promedio')
+    plt.fill_between(evolucion['anio_mes'].astype(str),
+                     evolucion['mean'] - evolucion['std'],
+                     evolucion['mean'] + evolucion['std'],
+                     alpha=0.2, color='navy', label='±1 desv. estándar')
+    plt.title('Evolución mensual del puntaje promedio global')
+    plt.xlabel('Mes')
+    plt.ylabel('Puntaje')
+    plt.xticks(rotation=45)
+    plt.legend()
+    plt.tight_layout()
+    plt.show()
+"""))
 cells.append(code("""# Propósito: diagnóstico temporal y construccion de series_df.
 N_SEGMENTS = 5
 SIGMA_MIN = 0.05
@@ -963,6 +1220,30 @@ series_df['secuencia_sax'] = series_df['serie_paa'].apply(
 )
 display(series_df[['id', 'grupo', 'secuencia_sax']].head(10) if 'grupo' in series_df.columns
         else series_df[['id', 'secuencia_sax']].head(10))
+
+# Propósito: visualizar PAA vs serie original para validar N_SEGMENTS.
+n_ejemplo = min(3, len(series_df))
+fig, axes = plt.subplots(1, n_ejemplo, figsize=(15, 4))
+if n_ejemplo == 1:
+    axes = [axes]
+
+for ax, (_, row) in zip(axes, series_df.head(n_ejemplo).iterrows()):
+    serie_orig = np.array(row['serie_puntaje'])
+    serie_reducida = row['serie_paa']
+
+    ax.plot(np.linspace(0, 1, len(serie_orig)), serie_orig,
+            'o-', color='steelblue', alpha=0.7, label='Serie original', linewidth=1.5)
+    ax.plot(np.linspace(0, 1, len(serie_reducida)), serie_reducida,
+            's--', color='red', linewidth=2, markersize=8, label=f'PAA ({N_SEGMENTS} seg.)')
+    titulo_grupo = row['grupo'] if 'grupo' in row.index else row.get('id', '')
+    ax.set_title(f"Grupo: {titulo_grupo}\\nSAX: {row['secuencia_sax']}", fontsize=9)
+    ax.legend(fontsize=8)
+    ax.set_xlabel('Tiempo normalizado')
+    ax.set_ylabel('Puntaje')
+
+plt.suptitle('Comparación Serie Original vs Representación PAA', fontweight='bold')
+plt.tight_layout()
+plt.show()
 """))
 
 cells.append(md("""### 8.3 Búsqueda por similitud (distancia euclidiana sobre PAA)
@@ -1043,13 +1324,31 @@ cells.append(md("""### 8.6 Visualizaciones finales
 Trayectorias de puntaje (muestra), secuencias SAX más frecuentes y patrones Lossy.
 """))
 cells.append(code("""# Propósito: gráficas finales Fase 4.
-muestra = series_df.head(min(15, len(series_df)))
-plt.figure(figsize=(10, 5))
-for _, row in muestra.iterrows():
-    plt.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2)
-plt.title('Trayectorias de puntaje (muestra)')
-plt.xlabel('Índice temporal')
+muestra = series_df.head(min(12, len(series_df)))
+plt.figure(figsize=(12, 5))
+
+if RAMA_TEMPORAL == 'B' and dim_usada in df_limpio.columns:
+    df_ts_plot = df_limpio.dropna(subset=['puntaje', 'fecha_realizacion'])
+    for _, row in muestra.iterrows():
+        subset = (df_ts_plot[df_ts_plot[dim_usada] == row['grupo']]
+                  .sort_values('fecha_realizacion'))
+        if len(subset) >= 2:
+            puntajes_m = (subset.groupby('fecha_realizacion')['puntaje']
+                         .mean().reset_index().sort_values('fecha_realizacion'))
+            plt.plot(pd.to_datetime(puntajes_m['fecha_realizacion']),
+                     puntajes_m['puntaje'], 'o-',
+                     alpha=0.7, linewidth=1.5, label=str(row['grupo'])[:20])
+    plt.xlabel('Fecha de realización')
+    plt.xticks(rotation=30)
+else:
+    for _, row in muestra.iterrows():
+        plt.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2,
+                 label=str(row.get('grupo', row['id']))[:20])
+    plt.xlabel('Índice temporal')
+
+plt.title(f'Trayectorias de puntaje por {dim_usada} (muestra)')
 plt.ylabel('Puntaje')
+plt.legend(fontsize=7, bbox_to_anchor=(1.01, 1))
 plt.tight_layout()
 plt.show()
 
