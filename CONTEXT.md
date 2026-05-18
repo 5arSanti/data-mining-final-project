@@ -796,24 +796,20 @@ plt.title('Trayectorias de Puntaje Académico')
 ╔══════════════════════════════════════════════════════════════╗
 ║           BITÁCORA DE AUTOCONTEXTUALIZACIÓN                  ║
 ╠══════════════════════════════════════════════════════════════╣
-║  [PENDIENTE] FASE 0: Diagnóstico de Granularidad             ║
-║             Criterio de salida: Rama A o B definida          ║
+║  [COMPLETADO ✅] FASE 0: Diagnóstico de Granularidad         ║
+║             Rama B (estático, ~1% IDs múltiples) en main.ipynb ║
 ╠══════════════════════════════════════════════════════════════╣
-║  [PENDIENTE] FASE 1: Preprocesamiento Avanzado               ║
-║             Criterio de salida: df_limpio sin nulos,         ║
-║             target_alto_puntaje y features temporales        ║
+║  [COMPLETADO ✅] FASE 1: Preprocesamiento Avanzado           ║
+║             df_limpio, target_alto_puntaje, *_scaled           ║
 ╠══════════════════════════════════════════════════════════════╣
-║  [PENDIENTE] FASE 2: Clustering DBSCAN                       ║
-║             Criterio de salida: columna cluster_dbscan       ║
-║             inyectada + métricas reportadas                  ║
+║  [COMPLETADO ✅] FASE 2: Clustering DBSCAN                  ║
+║             cluster_dbscan inyectado + métricas + gráficos   ║
 ╠══════════════════════════════════════════════════════════════╣
-║  [PENDIENTE] FASE 3: Reglas de Asociación ECLAT              ║
-║             Criterio de salida: rules_df ordenado por        ║
-║             lift + 5 visualizaciones generadas               ║
+║  [COMPLETADO ✅] FASE 3: Reglas de Asociación ECLAT          ║
+║             rules_df, freq_df, visualizaciones               ║
 ╠══════════════════════════════════════════════════════════════╣
-║  [PENDIENTE] FASE 4: Series de Tiempo y Secuencias           ║
-║             Criterio de salida: SAX generado + Lossy         ║
-║             Counting ejecutado + patrones identificados      ║
+║  [COMPLETADO ✅] FASE 4: Series de Tiempo y Secuencias       ║
+║             PAA, SAX, similitud, Lossy Counting              ║
 ╚══════════════════════════════════════════════════════════════╝
 ```
 
