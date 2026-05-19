@@ -1,578 +1,678 @@
-# 🔧 PROMPT DE MEJORA — PROYECTO FINAL MINERÍA DE DATOS
-## Análisis de estado actual y especificación de correcciones
+# 🔧 PROMPT DE MEJORA FOCALIZADO — FASE 4 Y CLARIDAD NARRATIVA
+## Trayectorias · SAX · Lossy Counting · Coherencia expositiva para audiencia general
 
 ---
 
-## ESTADO GENERAL DEL NOTEBOOK
+## CONTEXTO DEL ANÁLISIS
 
-El pipeline está estructuralmente completo y ejecutable. Las cuatro fases están conectadas, la bitácora es coherente, las funciones utilitarias están bien modularizadas y la narrativa de presentación es clara y útil.
+Este prompt parte del notebook actual en su estado **post-mejoras**. El pipeline técnico es correcto y ejecutable. Los problemas que se abordan aquí son de dos naturalezas distintas pero relacionadas:
 
-Sin embargo, el análisis revela **problemas técnicos concretos** (uno es un bug silencioso de métricas), **análisis que sistemáticamente producen vacío** (reglas de ruido, vacío por diseño), y **visualizaciones y conexiones inter-fases faltantes** que afectan directamente la calidad analítica del entregable.
+1. **Fase 4 — Visualizaciones específicas:** Las tres gráficas principales (trayectorias por cohorte, distribución SAX, Lossy Counting) son técnicamente funcionales pero visualmente opacas. Generan salidas que no comunican lo que los datos realmente muestran.
 
-El objetivo de este prompt es **reparar, enriquecer y elevar el notebook existente** sin reestructurarlo. Todo el código que no se mencione explícitamente debe preservarse tal como está.
+2. **Notebook completo — Claridad narrativa:** Cada fase tiene secciones de "Presentación" al final que son buenas, pero el cuerpo técnico del notebook (lo que el audiencia ve durante la ejecución) carece de framing narrativo por cada visualización individual. Una persona sin formación técnica que vea el notebook ejecutándose no entendería qué significan los outputs intermedios.
 
----
-
-## 🔴 PROBLEMAS CRÍTICOS (CORREGIR OBLIGATORIAMENTE)
+Ambos puntos se resuelven con las instrucciones a continuación. **No modificar ningún código que no se mencione explícitamente.**
 
 ---
 
-### CRÍTICO 1 — Bug silencioso: dos objetos DBSCAN con posible inconsistencia de métricas
+## PARTE A — FASE 4: CORRECCIÓN DE VISUALIZACIONES
 
-**Ubicación:** Fase 2, sección 6.3
+---
 
-**El problema:**  
-El notebook entrena DOS instancias DBSCAN separadas: una dentro de `seleccionar_eps_dbscan` (que produce los `labels` finales) y otra externa llamada `dbscan` que se usa exclusivamente para calcular `dbscan.core_sample_indices_`. Aunque en este caso producen el mismo resultado porque ambas usan `eps_final`, es un patrón frágil: si `eps_final` difiere por redondeo u orden de operación, los `n_core` / `n_border` reportados NO corresponderán a los clusters asignados en `df_limpio`.
+### A1 — PROBLEMA: Gráfico de trayectorias por cohorte (sección 8.6)
 
-**Corrección:**  
-Eliminar el objeto `dbscan` externo. Extraer `core_sample_indices_` directamente del objeto construido dentro de `seleccionar_eps_dbscan`, retornándolo como parte del diccionario resultado.
+**Por qué no funciona:**
+- Con 12 cohortes en el mismo eje y líneas `o-` superpuestas, se forma un "espagueti" ilegible.
+- La leyenda fuera del gráfico (`bbox_to_anchor=(1.01,1)`) frecuentemente se recorta al exportar.
+- Las líneas no distinguen qué cohortes son "similares" (el clustering jerárquico de 8.4 ya lo calculó pero no se usa aquí).
+- No hay referencia al promedio global que permita comparar si una cohorte está por encima o por debajo.
+- Las etiquetas del eje X con `pd.to_datetime` en fechas reales pueden solaparse o mostrar timestamps completos.
+
+**Solución — Reemplazar el bloque de trayectorias en la sección 8.6 con el siguiente código:**
 
 ```python
-# En la función seleccionar_eps_dbscan, modificar el diccionario 'mejor' para incluir:
-mejor = {
-    'eps': eps,
-    'labels': labels,
-    'davies': davies,
-    'n_clusters': n_cl,
-    'dbscan_obj': DBSCAN(eps=eps, min_samples=min_samples).fit(X_scaled)  # retener objeto
-}
-
-# En la sección 6.3, reemplazar:
-# dbscan = DBSCAN(eps=eps_final, min_samples=min_samples_elegido)
-# dbscan.fit(X_scaled)
-# Por:
-dbscan_obj = resultado_db['dbscan_obj']
-n_core = len(dbscan_obj.core_sample_indices_)
-```
-
----
-
-### CRÍTICO 2 — Análisis de reglas de ruido vacío por diseño matemático
-
-**Ubicación:** Fase 3, sección 7.4
-
-**El problema:**  
-`cluster_dbscan=ruido` tiene **8 registros** sobre ~30,800. Su soporte máximo posible es `8/30800 ≈ 0.00026`, que está **555 veces por debajo** del `MIN_SUPPORT = 0.15`. La celda que muestra `reglas_ruido` **siempre estará vacía**, y esto nunca se comunica en el notebook. El análisis parece incompleto cuando en realidad es imposible por diseño.
-
-**Corrección en dos partes:**
-
-**Parte A — Comunicar explícitamente la imposibilidad:**
-```python
-# Después de calcular reglas_ruido, añadir:
-soporte_maximo_ruido = (df_limpio['cluster_dbscan'] == 'ruido').sum() / len(df_limpio)
-print(f"\n⚠️  Nota metodológica:")
-print(f"   cluster_dbscan=ruido tiene {(df_limpio['cluster_dbscan'] == 'ruido').sum()} registros")
-print(f"   Soporte máximo posible: {soporte_maximo_ruido:.5f}")
-print(f"   MIN_SUPPORT = {MIN_SUPPORT} → Las reglas de ruido son matemáticamente imposibles.")
-print(f"   Esto es coherente: el ruido DBSCAN es, por definición, infrecuente.")
-```
-
-**Parte B — Redirigir el análisis de atípicos:**  
-Reemplazar el análisis vacío por una **descripción exploratoria** de los 8 registros atípicos:
-```python
-# Perfil descriptivo de los registros de ruido
-ruido_df = df_limpio[df_limpio['cluster_dbscan'] == 'ruido']
-print("Perfil de registros atípicos (ruido DBSCAN):")
-cols_perfil = ['puntaje', 'nivel', 'estrato', 'edad', 'target_alto_puntaje']
-cols_perfil = [c for c in cols_perfil if c in ruido_df.columns]
-display(ruido_df[cols_perfil].describe().round(2))
-display(ruido_df[['id'] + cols_perfil].head(8))
-```
-
----
-
-### CRÍTICO 3 — Networkx ausente (requerimiento incumplido)
-
-**Ubicación:** Fase 3, sección 7.5
-
-**El problema:**  
-El system prompt original y los lineamientos del proyecto especifican explícitamente la construcción de un **grafo de red con `networkx`** para mapear antecedentes y consecuentes. El notebook reemplaza esto por un heatmap. La librería `networkx` está importada en la celda inicial pero no se usa.
-
-**Corrección — Añadir celda después del heatmap:**
-```python
-# Propósito: red de afinidad entre antecedentes y consecuentes (top 25 reglas por affinity).
-if not rules_df.empty:
-    top_net = rules_df.head(min(25, len(rules_df)))
-    graph = nx.DiGraph()
-
-    for _, row in top_net.iterrows():
-        ant = row['antecedent'][:25]  # truncar para legibilidad
-        con = row['consequent'][:20]
-        lift = row['lift']
-        graph.add_edge(ant, con, weight=lift)
-
-    plt.figure(figsize=(16, 10))
-    pos = nx.spring_layout(graph, seed=42, k=2.5)
-    
-    # Diferenciar nodos antecedente vs consecuente por color
-    nodos_con = set(top_net['consequent'].str[:20].tolist())
-    nodos_ant = set(top_net['antecedent'].str[:25].tolist()) - nodos_con
-    
-    nx.draw_networkx_nodes(graph, pos, nodelist=list(nodos_ant),
-                           node_size=1200, node_color='#AED6F1', alpha=0.9)
-    nx.draw_networkx_nodes(graph, pos, nodelist=list(nodos_con),
-                           node_size=1500, node_color='#A9DFBF', alpha=0.9)
-    nx.draw_networkx_labels(graph, pos, font_size=7.5)
-    
-    edge_weights = [graph[u][v]['weight'] * 1.5 for u, v in graph.edges()]
-    nx.draw_networkx_edges(graph, pos, width=edge_weights, edge_color='#7F8C8D',
-                           arrows=True, alpha=0.7, arrowsize=15)
-    
-    plt.title('Red de afinidad — Top 25 reglas (→ = antecedente implica consecuente, grosor = Lift)',
-              fontsize=13)
-    plt.legend(handles=[
-        plt.scatter([], [], c='#AED6F1', s=150, label='Antecedente'),
-        plt.scatter([], [], c='#A9DFBF', s=150, label='Consecuente'),
-    ], loc='upper right', fontsize=9)
-    plt.axis('off')
-    plt.tight_layout()
-    plt.show()
-else:
-    print('Sin reglas suficientes para construir red de afinidad.')
-```
-
----
-
-## 🟠 PROBLEMAS ANALÍTICOS (CORREGIR PARA COMPLETITUD)
-
----
-
-### ANALÍTICO 1 — EDA inicial ausente en Fase 1
-
-**Problema:**  
-La Fase 1 pasa directamente de `df.info()` a la limpieza de duplicados sin ninguna exploración visual. Los talleres de referencia incluyen análisis exploratorio previo a la limpieza. Solo hay un histograma de `puntaje` al final como criterio de salida, y es insuficiente.
-
-**Añadir celda inmediatamente después de la sección 1.2 (inspección inicial):**
-
-```python
-# Propósito: análisis exploratorio visual antes de la limpieza.
-
-# 1. Distribuciones de variables numéricas clave
-fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-for ax, col in zip(axes, ['puntaje', 'nivel', 'estrato']):
-    if col in df.columns:
-        df[col].hist(bins=25, ax=ax, color='steelblue', edgecolor='white')
-        ax.set_title(f'Distribución: {col}')
-        ax.set_xlabel(col)
-plt.suptitle('Distribución de variables numéricas (datos crudos)', fontweight='bold')
-plt.tight_layout()
-plt.show()
-
-# 2. Distribución de variables categóricas clave
-fig, axes = plt.subplots(1, 3, figsize=(16, 5))
-for ax, col in zip(axes, ['genero', 'region', 'modalidad']):
-    if col in df.columns:
-        vc = df[col].value_counts().head(10)
-        vc.plot(kind='bar', ax=ax, color='teal', edgecolor='white')
-        ax.set_title(f'{col} (top 10)')
-        ax.tick_params(axis='x', rotation=45)
-plt.suptitle('Variables categóricas principales', fontweight='bold')
-plt.tight_layout()
-plt.show()
-
-# 3. Mapa de correlación entre variables numéricas
-cols_corr = [c for c in ['puntaje', 'nivel', 'estrato'] if c in df.columns]
-if len(cols_corr) >= 2:
-    df_num_corr = df[cols_corr].apply(pd.to_numeric, errors='coerce')
-    plt.figure(figsize=(6, 4))
-    sns.heatmap(df_num_corr.corr(), annot=True, fmt='.2f',
-                cmap='coolwarm', vmin=-1, vmax=1, linewidths=0.5)
-    plt.title('Correlación entre variables numéricas (datos crudos)')
-    plt.tight_layout()
-    plt.show()
-```
-
----
-
-### ANALÍTICO 2 — Variable `brecha_registro_realizacion` sin validación de viabilidad
-
-**Problema:**  
-La variable `brecha_registro_realizacion` se calcula en la sección 1.7 como diferencia en días entre `fecha_realizacion` y `fecha_de_registro`. Si una de estas columnas tiene muchos nulos o valores inconsistentes (reportados en `reporte_validacion`), la variable puede tener >50% de NaN silenciosamente. En Fase 2 se usa como feature de clustering sin verificar su calidad.
-
-**Añadir validación inmediatamente después de crear la variable:**
-```python
-# Validación de viabilidad de brecha_registro_realizacion
-if 'brecha_registro_realizacion' in df_limpio.columns:
-    n_nulos_brecha = df_limpio['brecha_registro_realizacion'].isnull().sum()
-    pct_nulos_brecha = n_nulos_brecha / len(df_limpio) * 100
-    negativos_brecha = (df_limpio['brecha_registro_realizacion'] < 0).sum()
-    
-    print(f"brecha_registro_realizacion:")
-    print(f"  Nulos: {n_nulos_brecha} ({pct_nulos_brecha:.1f}%)")
-    print(f"  Negativos (inconsistencia temporal): {negativos_brecha}")
-    print(f"  Media: {df_limpio['brecha_registro_realizacion'].mean():.1f} días")
-    
-    if pct_nulos_brecha > 50:
-        print("  ⚠️  Más del 50% de nulos — se excluirá del clustering automáticamente")
-        # La función preparar_features_clustering ya maneja esto correctamente
-```
-
----
-
-### ANALÍTICO 3 — Ausencia de visualización comparativa por estrategia de imputación
-
-**Problema:**  
-La función `comparar_estadisticas` existe y se llama, pero solo compara media, mediana y desviación estándar en tres columnas. No hay visualización de **la distribución completa** antes y después de la imputación por regresión, que es la estrategia metodológicamente más justificada y la que se adopta como `df_limpio`. Sin esta comparativa visual el análisis de imputación queda incompleto.
-
-**Añadir después de la comparativa de estadísticas (sección 1.5.5):**
-```python
-# Propósito: comparar distribución de puntaje antes y después de imputación.
-fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-
-axes[0].hist(df_cleaned['puntaje'].dropna(), bins=30, alpha=0.6,
-             color='gray', label='Original (con nulos)')
-axes[0].hist(df_media['puntaje'], bins=30, alpha=0.5,
-             color='steelblue', label='Imputación media')
-axes[0].hist(df_mediana['puntaje'], bins=30, alpha=0.5,
-             color='orange', label='Imputación mediana')
-axes[0].set_title('Puntaje: Original vs Media vs Mediana')
-axes[0].legend()
-
-axes[1].hist(df_cleaned['puntaje'].dropna(), bins=30, alpha=0.6,
-             color='gray', label='Original (con nulos)')
-axes[1].hist(df_regresion['puntaje'], bins=30, alpha=0.5,
-             color='green', label='Imputación regresión')
-axes[1].hist(df_moda['puntaje'], bins=30, alpha=0.5,
-             color='red', label='Imputación moda')
-axes[1].set_title('Puntaje: Original vs Regresión vs Moda')
-axes[1].legend()
-
-plt.suptitle('Impacto de estrategias de imputación en distribución de puntaje',
-             fontweight='bold')
-plt.tight_layout()
-plt.show()
-```
-
----
-
-### ANALÍTICO 4 — Gráfico K-distancia sin comparativa de eps candidatos
-
-**Problema:**  
-El gráfico K-distancia muestra el eps del codo pero la función `seleccionar_eps_dbscan` prueba una rejilla de 8 candidatos y elige por Davies-Bouldin. El eps final puede diferir del codo visualmente marcado, sin que el notebook explique la diferencia. El usuario no puede ver qué eps se probaron ni cuál ganó.
-
-**Añadir después de la celda de entrenamiento DBSCAN (sección 6.3):**
-```python
-# Propósito: mostrar resultados de la búsqueda en rejilla de eps.
-if eps_final != eps_codo:
-    print(f"\n📌 Ajuste de eps:")
-    print(f"   eps del codo visual:  {eps_codo:.4f}")
-    print(f"   eps seleccionado:     {eps_final:.4f} (menor Davies-Bouldin)")
-    print(f"   Davies-Bouldin final: {resultado_db['davies']:.4f}")
-    print(f"   Clusters resultantes: {resultado_db['n_clusters']}")
-else:
-    print(f"\n📌 eps del codo ({eps_codo:.4f}) fue confirmado como óptimo.")
-    
-# Tabla de candidatos probados (reconstruir para documentación)
-eps_base = eps_codo
-candidatos_log = []
-for factor in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]:
-    eps_c = eps_base * factor
-    lab_c = DBSCAN(eps=eps_c, min_samples=min_samples_elegido).fit_predict(X_scaled)
-    n_c = len(set(lab_c[lab_c != -1]))
-    pct_r = (lab_c == -1).mean() * 100
-    candidatos_log.append({'eps_factor': f'×{factor}', 'eps': round(eps_c, 4),
-                           'n_clusters': n_c, 'pct_ruido': round(pct_r, 1)})
-    
-display(pd.DataFrame(candidatos_log))
-```
-
----
-
-### ANALÍTICO 5 — Fase 4 sin visualización PAA vs serie original
-
-**Problema:**  
-La reducción PAA es el paso técnico más importante de la Fase 4 (toda la comparabilidad SAX depende de ella) pero no tiene ninguna visualización que muestre **cómo comprime la serie original**. El lector no puede evaluar si `N_SEGMENTS=5` es una buena elección.
-
-**Añadir después de calcular `serie_paa` (sección 8.2):**
-```python
-# Propósito: visualizar PAA vs serie original para validar N_SEGMENTS.
-n_ejemplo = min(3, len(series_df))
-fig, axes = plt.subplots(1, n_ejemplo, figsize=(15, 4))
-if n_ejemplo == 1:
-    axes = [axes]
-
-for ax, (_, row) in zip(axes, series_df.head(n_ejemplo).iterrows()):
-    serie_orig = np.array(row['serie_puntaje'])
-    serie_reducida = row['serie_paa']
-    
-    ax.plot(np.linspace(0, 1, len(serie_orig)), serie_orig,
-            'o-', color='steelblue', alpha=0.7, label='Serie original', linewidth=1.5)
-    ax.plot(np.linspace(0, 1, len(serie_reducida)), serie_reducida,
-            's--', color='red', linewidth=2, markersize=8, label=f'PAA ({N_SEGMENTS} seg.)')
-    ax.set_title(f"Grupo: {row['grupo']}\nSAX: {row['secuencia_sax']}", fontsize=9)
-    ax.legend(fontsize=8)
-    ax.set_xlabel('Tiempo normalizado')
-    ax.set_ylabel('Puntaje')
-
-plt.suptitle('Comparación Serie Original vs Representación PAA', fontweight='bold')
-plt.tight_layout()
-plt.show()
-```
-
----
-
-## 🟡 MEJORAS DE ANÁLISIS (ENRIQUECER EL NOTEBOOK)
-
----
-
-### MEJORA 1 — Conexión explícita entre Fase 2 y Fase 3 (puente inter-fases faltante)
-
-**Contexto:**  
-`cluster_dbscan` entra como ítem en ECLAT pero su interpretación queda implícita. El lector no puede responder fácilmente: "¿qué features sociodemográficas distinguen a `cluster_2` (alto rendimiento) de `cluster_0`?". Esto debería mostrarse antes de que ECLAT lo use como variable.
-
-**Añadir celda al final de Fase 2 (antes del separador de Fase 3):**
-```python
-# Propósito: perfil sociodemográfico por cluster para contextualizar ítems ECLAT.
-cols_socio = [c for c in ['genero', 'region', 'modalidad', 'tiene_internet',
-                           'tiene_computadora', 'trabaja_actualmente', 'estrato']
-              if c in df_limpio.columns]
-
-if cols_socio:
-    fig, axes = plt.subplots(2, min(3, len(cols_socio)), figsize=(16, 9))
-    axes = axes.ravel() if len(cols_socio) > 1 else [axes]
-
-    for ax, col in zip(axes, cols_socio[:6]):
-        pivot = (df_limpio.groupby(['cluster_dbscan', col])
-                 .size()
-                 .reset_index(name='n')
-                 .pivot(index=col, columns='cluster_dbscan', values='n')
-                 .fillna(0))
-        pivot_norm = pivot.div(pivot.sum(axis=0), axis=1)  # proporción por cluster
-        pivot_norm.plot(kind='bar', ax=ax, colormap='Set2', edgecolor='white', legend=False)
-        ax.set_title(f'Distribución de {col} por cluster')
-        ax.tick_params(axis='x', rotation=30)
-        ax.set_ylabel('Proporción')
-    
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='upper right', title='Cluster', fontsize=9)
-    plt.suptitle('Perfil sociodemográfico por cluster DBSCAN', fontweight='bold')
-    plt.tight_layout()
-    plt.show()
-```
-
----
-
-### MEJORA 2 — Visualización de evolución temporal antes de construir series
-
-**Contexto:**  
-La Fase 4 construye series por cohorte, pero nunca se muestra visualmente cuántas fechas de realización distintas hay, cuál es su distribución temporal, ni cómo varían los puntajes en el tiempo a nivel global. Esto contextualizaría las 12 cohortes.
-
-**Añadir al inicio de Fase 4, antes de construir `series_df`:**
-```python
-# Propósito: exploración temporal previa a construcción de series.
-if 'fecha_realizacion' in df_limpio.columns:
-    df_temp = df_limpio.dropna(subset=['fecha_realizacion', 'puntaje'])
-    
-    # Distribución de fechas de realización
-    plt.figure(figsize=(12, 4))
-    df_temp['fecha_realizacion'].dt.to_period('M').value_counts().sort_index().plot(
-        kind='bar', color='purple', alpha=0.8, edgecolor='white')
-    plt.title('Distribución de registros por mes de realización')
-    plt.xlabel('Mes')
-    plt.ylabel('N° de registros')
-    plt.xticks(rotation=45)
-    plt.tight_layout()
-    plt.show()
-    
-    # Evolución del puntaje promedio mensual
-    df_temp['anio_mes'] = df_temp['fecha_realizacion'].dt.to_period('M')
-    evolucion = df_temp.groupby('anio_mes')['puntaje'].agg(['mean', 'std']).reset_index()
-    
-    plt.figure(figsize=(12, 4))
-    plt.plot(evolucion['anio_mes'].astype(str), evolucion['mean'],
-             'o-', color='navy', linewidth=2, label='Puntaje promedio')
-    plt.fill_between(evolucion['anio_mes'].astype(str),
-                     evolucion['mean'] - evolucion['std'],
-                     evolucion['mean'] + evolucion['std'],
-                     alpha=0.2, color='navy', label='±1 desv. estándar')
-    plt.title('Evolución mensual del puntaje promedio global')
-    plt.xlabel('Mes')
-    plt.ylabel('Puntaje')
-    plt.xticks(rotation=45)
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
-```
-
----
-
-### MEJORA 3 — Interpretación narrativa automática de las top 5 reglas
-
-**Contexto:**  
-La presentación dice "top 5 reglas más relevantes interpretadas en lenguaje de negocio" pero esto está escrito a mano en la sección de presentación. Debería generarse **dinámicamente** desde `rules_df` para que el análisis sea reproducible con cualquier dataset.
-
-**Reemplazar la sección de interpretación estática en Fase 3:**
-```python
-# Propósito: interpretación dinámica de las top 5 reglas por lift.
-if not rules_df.empty:
-    print("\n📋 TOP 5 REGLAS MÁS RELEVANTES (ordenadas por Lift):")
-    print("=" * 70)
-    for i, (_, r) in enumerate(rules_df.head(5).iterrows(), 1):
-        print(f"\n  Regla {i}:")
-        print(f"  SI aparece:  {r['antecedent']}")
-        print(f"  ENTONCES:    {r['consequent']}")
-        print(f"  ├─ Soporte:   {r['support']:.1%} (presente en {r['support']*100:.1f}% de registros)")
-        print(f"  ├─ Confianza: {r['confidence']:.1%} (probabilidad condicional)")
-        print(f"  └─ Lift:      {r['lift']:.2f}x más probable que al azar")
-        
-        # Interpretación automática del lift
-        if r['lift'] > 2:
-            nivel = "asociación muy fuerte"
-        elif r['lift'] > 1.5:
-            nivel = "asociación notable"
-        else:
-            nivel = "asociación moderada"
-        print(f"     → {nivel.upper()}")
-    print("=" * 70)
-    print("\n⚠️  Recordatorio: estas reglas describen coocurrencia, no causalidad.")
-```
-
----
-
-### MEJORA 4 — Trayectorias con eje de fecha real (no índice entero)
-
-**Problema:**  
-El gráfico de trayectorias en la sección 8.6 usa índice entero como eje X. En Rama B (cohortes), las fechas reales son más interpretables y permiten comparar cuándo cada cohorte alcanza su pico.
-
-**Reemplazar el gráfico de trayectorias en sección 8.6:**
-```python
-# Propósito: trayectorias con fechas reales (Rama B) o índice normalizado (Rama A).
-muestra = series_df.head(min(12, len(series_df)))
-plt.figure(figsize=(12, 5))
+# Propósito: trayectorias por cohorte coloreadas por cluster de trayectoria,
+# con banda de promedio global como referencia de comparación.
 
 if RAMA_TEMPORAL == 'B' and dim_usada in df_limpio.columns:
-    df_ts_plot = df_limpio.dropna(subset=['puntaje', 'fecha_realizacion'])
-    for _, row in muestra.iterrows():
+    df_ts_plot = df_limpio.dropna(subset=['puntaje', 'fecha_realizacion']).copy()
+
+    # Calcular promedio global por fecha como referencia
+    promedio_global = (df_ts_plot
+                       .groupby('fecha_realizacion')['puntaje']
+                       .mean()
+                       .reset_index()
+                       .sort_values('fecha_realizacion'))
+
+    # Paleta por cluster de trayectoria (si existe) o por cohorte
+    usa_cluster = 'cluster_trayectoria' in series_df.columns
+    paleta = plt.cm.get_cmap('tab10', max(series_df['cluster_trayectoria'].nunique()
+                                          if usa_cluster else len(series_df), 2))
+
+    fig, ax = plt.subplots(figsize=(14, 6))
+
+    # Línea de referencia global
+    ax.plot(pd.to_datetime(promedio_global['fecha_realizacion']),
+            promedio_global['puntaje'],
+            color='black', linewidth=2.5, linestyle='--',
+            zorder=5, label='Promedio global')
+
+    for i, (_, row) in enumerate(series_df.iterrows()):
         subset = (df_ts_plot[df_ts_plot[dim_usada] == row['grupo']]
                   .sort_values('fecha_realizacion'))
-        if len(subset) >= 2:
-            fechas = pd.to_datetime(subset['fecha_realizacion'])
-            puntajes_m = (subset.groupby('fecha_realizacion')['puntaje']
-                         .mean().reset_index().sort_values('fecha_realizacion'))
-            plt.plot(pd.to_datetime(puntajes_m['fecha_realizacion']),
-                     puntajes_m['puntaje'], 'o-',
-                     alpha=0.7, linewidth=1.5, label=str(row['grupo'])[:20])
-    plt.xlabel('Fecha de realización')
-    plt.xticks(rotation=30)
+        if len(subset) < 2:
+            continue
+
+        puntajes_m = (subset.groupby('fecha_realizacion')['puntaje']
+                     .mean().reset_index().sort_values('fecha_realizacion'))
+        fechas = pd.to_datetime(puntajes_m['fecha_realizacion'])
+        vals = puntajes_m['puntaje'].values
+
+        color_idx = (int(row['cluster_trayectoria']) - 1
+                     if usa_cluster and pd.notna(row.get('cluster_trayectoria')) else i)
+        color = paleta(color_idx % 10)
+
+        label_cl = (f"Grupo {int(row['cluster_trayectoria'])}"
+                    if usa_cluster and pd.notna(row.get('cluster_trayectoria')) else None)
+
+        ax.plot(fechas, vals, 'o-', color=color, linewidth=1.6,
+                alpha=0.75, markersize=5)
+
+        # Anotar la cohorte y su secuencia SAX al final de la línea
+        sax_label = str(row.get('secuencia_sax', ''))
+        nombre_grupo = str(row['grupo'])[:18]
+        ax.annotate(f"{nombre_grupo}\n({sax_label})",
+                    xy=(fechas.iloc[-1], vals[-1]),
+                    xytext=(5, 0), textcoords='offset points',
+                    fontsize=6.5, va='center', color=color)
+
+    # Leyenda de clusters de trayectoria
+    if usa_cluster:
+        handles_cl = []
+        for cl in sorted(series_df['cluster_trayectoria'].dropna().unique()):
+            c = paleta((int(cl) - 1) % 10)
+            handles_cl.append(plt.Line2D([0], [0], color=c, linewidth=2,
+                                          label=f'Trayectoria tipo {int(cl)}'))
+        handles_cl.append(plt.Line2D([0], [0], color='black', linewidth=2.5,
+                                      linestyle='--', label='Promedio global'))
+        ax.legend(handles=handles_cl, loc='upper left', fontsize=8, framealpha=0.9)
+
+    ax.set_title(f'Evolución del puntaje promedio por {dim_usada}\n'
+                 f'(cada línea = una {dim_usada}; colores = grupos de trayectoria similar)',
+                 fontsize=12, fontweight='bold')
+    ax.set_xlabel('Fecha de realización')
+    ax.set_ylabel('Puntaje promedio')
+    ax.xaxis.set_tick_params(rotation=30)
+
+    # Formatear fechas en eje X de forma legible
+    import matplotlib.dates as mdates
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
+    ax.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=8))
+
+    fig.tight_layout()
+    plt.show()
+
 else:
-    for _, row in muestra.iterrows():
-        plt.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2,
-                 label=str(row.get('grupo', row['id']))[:20])
-    plt.xlabel('Índice temporal')
-
-plt.title(f'Trayectorias de puntaje por {dim_usada} (muestra)')
-plt.ylabel('Puntaje')
-plt.legend(fontsize=7, bbox_to_anchor=(1.01, 1))
-plt.tight_layout()
-plt.show()
+    # Rama A: índice temporal normalizado
+    fig, ax = plt.subplots(figsize=(12, 5))
+    for _, row in series_df.head(min(12, len(series_df))).iterrows():
+        ax.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2,
+                label=str(row.get('grupo', row['id']))[:20])
+    ax.set_xlabel('Índice temporal')
+    ax.set_ylabel('Puntaje')
+    ax.set_title('Trayectorias de puntaje (muestra)', fontweight='bold')
+    ax.legend(fontsize=7, bbox_to_anchor=(1.01, 1))
+    plt.tight_layout()
+    plt.show()
 ```
 
 ---
 
-## 🟢 AJUSTES MENORES DE PRESENTACIÓN
+### A2 — PROBLEMA: Gráfico de secuencias SAX (sección 8.6)
 
----
+**Por qué no funciona:**
+- `series_df['secuencia_sax'].value_counts().head(12).plot(kind='barh')` muestra strings crudos como "Alto-Alto-Alto-Alto-Medio" en el eje Y. Una persona no técnica no puede interpretar este gráfico.
+- No hay color semántico: "Bajo" debería ser visualmente distinto de "Alto".
+- No muestra a qué cohortes corresponde cada patrón SAX.
+- No conecta la secuencia con una narrativa de evolución (¿mejora? ¿deterioro? ¿estable?).
 
-### AJUSTE 1 — Tabla resumen de nulos imputados por regresión logística
-
-Añadir después de `df_regresion` las columnas binarias efectivamente imputadas y cuántos valores se rellenaron:
+**Solución — Reemplazar el bloque SAX con dos visualizaciones complementarias:**
 
 ```python
-# Propósito: reporte de imputación por regresión logística.
-print("Columnas imputadas por regresión logística:")
-for col in columnas_binarias_objetivo:
-    if col in df_regresion.columns:
-        n_imputados = df_cleaned[col].isnull().sum()
-        n_final = df_regresion[col].isnull().sum()
-        if n_imputados > 0:
-            print(f"  {col}: {n_imputados} nulos → {n_final} restantes ({n_imputados - n_final} imputados)")
+# Propósito: dos visualizaciones SAX complementarias.
+# (1) Mapa de calor: cohorte × segmento temporal, coloreado por nivel (Bajo/Medio/Alto).
+# (2) Barra de frecuencia con color semántico y etiqueta narrativa.
+
+COLORES_SAX = {'Bajo': '#E74C3C', 'Medio': '#F1C40F', 'Alto': '#27AE60'}
+NIVELES_SAX = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+
+# --- Visualización 1: Heatmap cohorte × segmento temporal ---
+sax_matrix_rows = []
+for _, row in series_df.iterrows():
+    estados = str(row['secuencia_sax']).split('-')
+    if len(estados) == N_SEGMENTS:
+        sax_matrix_rows.append({
+            'grupo': str(row['grupo'])[:20],
+            **{f'Seg {i+1}': NIVELES_SAX.get(e, -1) for i, e in enumerate(estados)}
+        })
+
+if sax_matrix_rows:
+    df_sax_heat = pd.DataFrame(sax_matrix_rows).set_index('grupo')
+    seg_cols = [c for c in df_sax_heat.columns if c.startswith('Seg')]
+
+    fig, ax = plt.subplots(figsize=(max(8, N_SEGMENTS * 1.4), max(4, len(df_sax_heat) * 0.45)))
+    cmap_sax = plt.cm.colors.ListedColormap(['#E74C3C', '#F1C40F', '#27AE60'])
+
+    im = ax.imshow(df_sax_heat[seg_cols].values, cmap=cmap_sax,
+                   vmin=0, vmax=2, aspect='auto')
+
+    ax.set_xticks(range(len(seg_cols)))
+    ax.set_xticklabels([f'Segmento {i+1}\n(período {i+1}/{N_SEGMENTS})'
+                        for i in range(len(seg_cols))], fontsize=9)
+    ax.set_yticks(range(len(df_sax_heat)))
+    ax.set_yticklabels(df_sax_heat.index.tolist(), fontsize=9)
+
+    # Anotar el estado en cada celda
+    for i in range(len(df_sax_heat)):
+        for j in range(len(seg_cols)):
+            val = df_sax_heat[seg_cols].iloc[i, j]
+            etiqueta = {0: 'Bajo', 1: 'Medio', 2: 'Alto'}.get(val, '?')
+            color_texto = 'white' if val != 1 else 'black'
+            ax.text(j, i, etiqueta, ha='center', va='center',
+                    fontsize=8.5, fontweight='bold', color=color_texto)
+
+    from matplotlib.patches import Patch
+    legend_elems = [Patch(facecolor=c, label=n)
+                    for n, c in COLORES_SAX.items()]
+    ax.legend(handles=legend_elems, loc='upper right',
+              bbox_to_anchor=(1.18, 1), title='Nivel de puntaje', fontsize=9)
+
+    ax.set_title('Trayectoria SAX por cohorte — nivel de puntaje en cada período',
+                 fontsize=12, fontweight='bold', pad=12)
+    ax.set_xlabel('Segmento de tiempo (PAA)', fontsize=10)
+    ax.set_ylabel(dim_usada.capitalize(), fontsize=10)
+    plt.tight_layout()
+    plt.show()
+
+# --- Visualización 2: Frecuencia de patrones con etiqueta narrativa ---
+def interpretar_sax(secuencia_str):
+    """Genera etiqueta narrativa automática para una secuencia SAX."""
+    partes = secuencia_str.split('-')
+    mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+    vals = [mapa.get(p, 1) for p in partes]
+    if not vals:
+        return 'Sin datos'
+    tendencia = vals[-1] - vals[0]
+    varianza = max(vals) - min(vals)
+    if varianza == 0:
+        if vals[0] == 2: return '🟢 Estable alta'
+        if vals[0] == 1: return '🟡 Estable media'
+        return '🔴 Estable baja'
+    if tendencia > 0:
+        return '📈 Mejora progresiva'
+    if tendencia < 0:
+        return '📉 Deterioro progresivo'
+    return '〰️ Fluctuante'
+
+vc_sax = series_df['secuencia_sax'].value_counts().head(12)
+if not vc_sax.empty:
+    etiquetas = [f"{seq}\n({interpretar_sax(seq)})" for seq in vc_sax.index]
+    colores_barras = []
+    for seq in vc_sax.index:
+        tend = interpretar_sax(seq)
+        if 'Mejora' in tend: colores_barras.append('#27AE60')
+        elif 'Deterioro' in tend: colores_barras.append('#E74C3C')
+        elif 'alta' in tend: colores_barras.append('#2ECC71')
+        elif 'baja' in tend: colores_barras.append('#E67E22')
+        else: colores_barras.append('#95A5A6')
+
+    fig, ax = plt.subplots(figsize=(10, max(4, len(vc_sax) * 0.6)))
+    bars = ax.barh(etiquetas[::-1], vc_sax.values[::-1],
+                   color=colores_barras[::-1], edgecolor='white', height=0.65)
+
+    for bar, val in zip(bars, vc_sax.values[::-1]):
+        ax.text(bar.get_width() + 0.05, bar.get_y() + bar.get_height() / 2,
+                f'{val} cohorte{"s" if val > 1 else ""}',
+                va='center', fontsize=9)
+
+    ax.set_xlabel('Número de cohortes con este patrón', fontsize=10)
+    ax.set_title('Patrones de evolución académica más frecuentes (SAX)\n'
+                 'Cada barra = un patrón de trayectoria; color = tipo de evolución',
+                 fontsize=11, fontweight='bold')
+    ax.set_xlim(0, vc_sax.max() + 2)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    plt.tight_layout()
+    plt.show()
 ```
 
 ---
 
-### AJUSTE 2 — Verificación explícita de cero nulos antes de cerrar Fase 1
+### A3 — PROBLEMA: Visualización de Lossy Counting (secciones 8.5 y 8.6)
 
-El criterio de salida de Fase 1 debería ser un assert o print claro:
+**Por qué no funciona:**
+- Los resultados se imprimen con `print` en texto plano. No hay tabla, no hay color, no hay orden visual.
+- La barra `plt.barh(items, vals, color='darkorange')` no tiene etiquetas de soporte, ni diferencia semántica entre sub-secuencias de mejora vs. deterioro.
+- No se conecta la sub-secuencia encontrada con las cohortes que la exhiben.
+- No se explica qué significa un soporte de, por ejemplo, "83.3%" en el contexto de 12 cohortes.
+
+**Solución — Reemplazar el bloque de Lossy Counting en 8.5 y su visualización en 8.6:**
+
+**Sección 8.5 — reemplazar el bloque de prints por tabla enriquecida:**
 
 ```python
-# Propósito: verificación final de criterio de salida Fase 1.
-nulos_finales = df_limpio.isnull().sum()
-cols_con_nulos = nulos_finales[nulos_finales > 0]
+# Propósito: Lossy Counting sobre sub-secuencias SAX con tabla interpretada.
+secuencias = series_df['secuencia_sax'].dropna().tolist()
+stream_2 = extraer_subsecuencias(secuencias, 2)
+stream_3 = extraer_subsecuencias(secuencias, 3)
 
-if cols_con_nulos.empty:
-    print("✅ CRITERIO DE SALIDA FASE 1 CUMPLIDO: df_limpio sin valores faltantes.")
+frec_2 = lossy_counting(stream_2, EPSILON_LC)
+frec_3 = lossy_counting(stream_3, EPSILON_LC)
+n_series = len(series_df)
+
+patrones_2 = {k: v / n_series for k, v in frec_2.items() if v / n_series >= SIGMA_MIN}
+patrones_3 = {k: v / n_series for k, v in frec_3.items() if v / n_series >= SIGMA_MIN}
+
+def tabla_patrones(patrones_dict, n_total, longitud):
+    """Construye DataFrame interpretado de sub-secuencias frecuentes."""
+    if not patrones_dict:
+        return pd.DataFrame(columns=['sub_secuencia', 'soporte_%', 'cohortes_aprox', 'interpretacion'])
+
+    def interpretar_subsec(s):
+        partes = s.split('-')
+        mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+        vals = [mapa.get(p, 1) for p in partes]
+        if len(vals) < 2:
+            return 'Sin tendencia'
+        if vals[-1] > vals[0]: return '↑ Mejora'
+        if vals[-1] < vals[0]: return '↓ Deterioro'
+        if max(vals) - min(vals) == 0: return '→ Estable'
+        return '↕ Fluctúa'
+
+    filas = []
+    for k, v in sorted(patrones_dict.items(), key=lambda x: -x[1]):
+        filas.append({
+            'Sub-secuencia': k,
+            'Soporte (%)': f"{v:.1%}",
+            f'Cohortes (~/{n_total})': f"~{round(v * n_total)}",
+            'Tendencia': interpretar_subsec(k)
+        })
+    return pd.DataFrame(filas)
+
+print(f"\n{'='*60}")
+print(f"LOSSY COUNTING — Sub-secuencias de longitud 2")
+print(f"(parámetros: ε={EPSILON_LC}, σ_min={SIGMA_MIN}, corpus={n_series} series)")
+print(f"{'='*60}")
+df_pat2 = tabla_patrones(patrones_2, n_series, 2)
+if not df_pat2.empty:
+    display(df_pat2)
 else:
-    print("⚠️  Columnas con nulos residuales (no bloquean el pipeline):")
-    display(cols_con_nulos.to_frame('nulos_residuales'))
-    print("   Estas columnas serán excluidas automáticamente en clustering y ECLAT.")
+    print("No se encontraron sub-secuencias de longitud 2 con soporte suficiente.")
+
+print(f"\n{'='*60}")
+print(f"LOSSY COUNTING — Sub-secuencias de longitud 3")
+print(f"{'='*60}")
+df_pat3 = tabla_patrones(patrones_3, n_series, 3)
+if not df_pat3.empty:
+    display(df_pat3)
+else:
+    print("No se encontraron sub-secuencias de longitud 3 con soporte suficiente.")
+    # Bajar umbral para mostrar algo si el corpus es pequeño
+    patrones_3_relaxed = {k: v / n_series for k, v in frec_3.items()
+                          if v / n_series >= max(SIGMA_MIN * 0.5, 1/n_series)}
+    if patrones_3_relaxed:
+        print(f"\n  (Con σ_min relajado a {max(SIGMA_MIN*0.5, 1/n_series):.2f}:)")
+        display(tabla_patrones(patrones_3_relaxed, n_series, 3))
 ```
 
----
-
-### AJUSTE 3 — Silueta negativa sin contexto en presentación de Fase 2
-
-**Contexto:**  
-La tabla de presentación de Fase 2 menciona silueta ~0.74 como un resultado bueno. Sin embargo, el código incluye `if sil < 0: print('Nota: silueta negativa...')`. Si en otra ejecución la silueta es baja o negativa, la presentación quedaría desactualizada.
-
-**Reemplazar la tabla fija de presentación** por una celda que genere la tabla dinámicamente desde `perfil_clusters`:
+**Sección 8.6 — reemplazar la barra de Lossy Counting por visualización enriquecida:**
 
 ```python
-# Propósito: tabla de presentación dinámica de clusters.
-if 'perfil_clusters' in dir() and not perfil_clusters.empty:
-    tabla_pres = perfil_clusters.copy()
-    tabla_pres['nombre_perfil'] = tabla_pres.index.map(
-        lambda c: NOMBRES_PERFIL.get(c, f'Cluster {c}'))
-    
-    # Añadir descripción automática basada en puntaje
-    def describir_cluster(row):
-        p = row.get('puntaje_medio', 0)
-        if p >= 85: return 'Élite académica'
-        elif p >= 70: return 'Alto rendimiento'
-        elif p >= 50: return 'Perfil base'
-        else: return 'Bajo rendimiento'
-    
-    tabla_pres['descripcion'] = tabla_pres.apply(describir_cluster, axis=1)
-    display(tabla_pres)
-    
-    if 'sil' in dir():
-        print(f"\nCoeficiente de Silueta global: {sil:.4f}")
-        calidad = "excelente" if sil > 0.7 else "buena" if sil > 0.5 else "moderada"
-        print(f"Interpretación: separación {calidad} entre clusters.")
+# Propósito: visualización interpretada de sub-secuencias frecuentes (Lossy Counting).
+# Colores semánticos: verde=mejora, rojo=deterioro, gris=estable, naranja=fluctúa.
+
+def color_tendencia(subsec):
+    partes = subsec.split('-')
+    mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+    vals = [mapa.get(p, 1) for p in partes]
+    if len(vals) < 2: return '#95A5A6'
+    if vals[-1] > vals[0]: return '#27AE60'
+    if vals[-1] < vals[0]: return '#E74C3C'
+    if max(vals) - min(vals) == 0: return '#3498DB'
+    return '#E67E22'
+
+# Combinar patrones de longitud 2 y 3 para la visualización
+todos_patrones = {}
+todos_patrones.update(patrones_2)
+todos_patrones.update(patrones_3)
+
+if todos_patrones:
+    # Ordenar por soporte descendente, mostrar top 15
+    top_p = dict(sorted(todos_patrones.items(), key=lambda x: -x[1])[:15])
+    etq = list(top_p.keys())
+    sop = list(top_p.values())
+    cols = [color_tendencia(e) for e in etq]
+
+    fig, ax = plt.subplots(figsize=(11, max(5, len(top_p) * 0.55)))
+    bars = ax.barh(etq[::-1], [s * 100 for s in sop[::-1]],
+                   color=cols[::-1], edgecolor='white', height=0.65)
+
+    for bar, (k, v) in zip(bars, list(reversed(list(top_p.items())))):
+        cohortes_aprox = round(v * n_series)
+        ax.text(bar.get_width() + 0.5,
+                bar.get_y() + bar.get_height() / 2,
+                f'{v:.0%} (~{cohortes_aprox} de {n_series})',
+                va='center', fontsize=8.5)
+
+    ax.set_xlabel('Soporte relativo (%)', fontsize=10)
+    ax.set_xlim(0, 115)
+    ax.set_title('Sub-secuencias académicas más frecuentes — Lossy Counting\n'
+                 'Longitud 2 y 3 | Verde=mejora · Rojo=deterioro · Azul=estable · Naranja=fluctuante',
+                 fontsize=11, fontweight='bold')
+
+    from matplotlib.patches import Patch
+    ax.legend(handles=[
+        Patch(color='#27AE60', label='↑ Mejora'),
+        Patch(color='#E74C3C', label='↓ Deterioro'),
+        Patch(color='#3498DB', label='→ Estable'),
+        Patch(color='#E67E22', label='↕ Fluctúa'),
+    ], loc='lower right', fontsize=9)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    plt.tight_layout()
+    plt.show()
+
+    # Conectar patrones con las cohortes que los exhiben
+    print("\n📋 ¿Qué cohortes muestran cada patrón?")
+    print("─" * 55)
+    for patron in list(top_p.keys())[:8]:
+        cohortes_con_patron = [
+            str(row['grupo']) for _, row in series_df.iterrows()
+            if patron in str(row.get('secuencia_sax', ''))
+        ]
+        tend = {True: '↑ Mejora', patron.split('-')[0] > patron.split('-')[-1]: '↓ Deterioro'}.get(
+            True, '→ Estable')
+        print(f"  '{patron}'  →  {', '.join(cohortes_con_patron[:6])}"
+              f"{'...' if len(cohortes_con_patron) > 6 else ''}")
+else:
+    print("ℹ️  Lossy Counting: sin patrones con el soporte mínimo configurado.")
+    print(f"   Corpus de series: {n_series} | ε={EPSILON_LC} | σ_min={SIGMA_MIN}")
+    print(f"   Con tan pocas series, todos los patrones son igualmente 'frecuentes'.")
+    print(f"   Ver tabla de secuencias SAX completas arriba para la interpretación.")
 ```
 
 ---
 
-## ORDEN DE IMPLEMENTACIÓN RECOMENDADO
+## PARTE B — CLARIDAD NARRATIVA EN TODO EL NOTEBOOK
 
-| Prioridad | ID | Descripción | Impacto |
+---
+
+### B1 — PRINCIPIO GENERAL DE IMPLEMENTACIÓN
+
+Cada sección del notebook debe seguir el siguiente patrón de tres capas. Las capas **ya existen parcialmente** — lo que falta es la capa de contextualización previa y la de interpretación post-resultado para cada visualización individual:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│ CAPA 1 — Markdown ANTES del código                      │
+│ "¿Qué vamos a hacer y por qué en este momento?"         │
+│ Lenguaje: accesible, sin jerga técnica, máx. 3 líneas   │
+└─────────────────────────────────────────────────────────┘
+          ↓
+┌─────────────────────────────────────────────────────────┐
+│ CAPA 2 — Celda de código                                │
+│ (sin cambios)                                           │
+└─────────────────────────────────────────────────────────┘
+          ↓
+┌─────────────────────────────────────────────────────────┐
+│ CAPA 3 — Markdown DESPUÉS del output                    │
+│ "¿Qué acabamos de ver? ¿Qué significa para el análisis?"│
+│ Conecta el resultado con la pregunta de negocio         │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+### B2 — CELDAS MARKDOWN A AÑADIR: FASE 4
+
+Añadir las siguientes celdas Markdown en los puntos exactos indicados. No son para reemplazar las existentes — son celdas nuevas que se **insertan**.
+
+---
+
+**INSERTAR antes de la celda de gráfico mensual de evolución (sección 8.1):**
+
+```markdown
+### ¿Cómo cambia el rendimiento con el tiempo?
+
+Antes de analizar cohortes por separado, miramos el comportamiento del **puntaje promedio de todos los estudiantes mes a mes**. Esto nos da el contexto global: ¿hay meses de alto rendimiento? ¿El programa mejora a lo largo del tiempo?
+
+La banda sombreada muestra cuánto varían los puntajes dentro de cada mes (a mayor banda, mayor desigualdad entre estudiantes en ese período).
+```
+
+---
+
+**INSERTAR después del gráfico mensual y antes de construir `series_df`:**
+
+```markdown
+### ¿Qué decidimos analizar y cómo?
+
+El dataset es principalmente estático: casi cada estudiante tiene un único registro (**Rama B**). Esto significa que no podemos seguir a cada persona individualmente en el tiempo.
+
+La solución: agrupar estudiantes por **cohorte** (grupo de inscripción) y calcular el puntaje promedio por fecha para cada cohorte. Así obtenemos **una curva de evolución por cohorte**, que sí podemos comparar.
+
+La tabla siguiente muestra qué agrupaciones tienen suficientes puntos temporales para ser analizadas (mínimo 3 fechas distintas).
+```
+
+---
+
+**INSERTAR después de mostrar `series_df` y el histograma de longitudes, antes de PAA:**
+
+```markdown
+### Paso 1 de 3 — Simplificación: de curvas complejas a 5 puntos representativos (PAA)
+
+Cada cohorte tiene puntajes en múltiples fechas, pero con diferentes cantidades de registros. Para **comparar cohortes de forma justa**, necesitamos que todas tengan la misma "forma" numérica.
+
+**PAA (Piecewise Aggregate Approximation)** divide cada curva en 5 segmentos iguales y calcula el promedio de cada uno. El resultado: cada cohorte queda representada por **5 números** en lugar de decenas de fechas. Las gráficas siguientes muestran que esta compresión preserva la forma esencial de la curva.
+```
+
+---
+
+**INSERTAR después de la tabla de secuencias SAX y antes de la visualización PAA vs original:**
+
+```markdown
+### Paso 2 de 3 — Traducción: de números a palabras (SAX)
+
+Con los 5 puntos PAA de cada cohorte, calculamos dos umbrales globales de puntaje (válidos para **todas** las cohortes por igual). Cada uno de los 5 puntos se convierte entonces en una etiqueta:
+- 🔴 **Bajo** — puntaje en el tercio inferior del corpus
+- 🟡 **Medio** — puntaje en el tercio central
+- 🟢 **Alto** — puntaje en el tercio superior
+
+El resultado es una "frase" de 5 palabras por cohorte, como **Alto-Alto-Medio-Alto-Bajo**, que resume su historia de rendimiento de forma legible.
+```
+
+---
+
+**INSERTAR después del heatmap SAX y antes del gráfico de frecuencias SAX:**
+
+```markdown
+#### ¿Qué revela el mapa de trayectorias?
+
+Cada fila es una cohorte; cada columna es uno de los 5 períodos en que dividimos el tiempo. El color muestra si el puntaje en ese período fue Bajo, Medio o Alto respecto al resto de cohortes.
+
+Cohortes con **muchas celdas verdes** sostienen buen rendimiento a lo largo del tiempo. Cohortes con transiciones de rojo a verde muestran **mejora progresiva**. Cohortes que alternan sin patrón claro son **irregulares**.
+```
+
+---
+
+**INSERTAR después del gráfico de frecuencias SAX:**
+
+```markdown
+#### ¿Cuántas cohortes comparten el mismo patrón?
+
+La barra más larga indica el patrón de evolución más común entre todas las cohortes. El color indica si ese patrón representa una trayectoria de **mejora** (verde), **deterioro** (rojo), **estabilidad** (azul) o **fluctuación** (naranja).
+
+Un patrón muy frecuente sugiere que hay condiciones estructurales del programa (no accidentales) que llevan a ese tipo de trayectoria.
+```
+
+---
+
+**INSERTAR antes de la sección 8.3 (matriz de distancias):**
+
+```markdown
+### Paso 3 de 3 — Similitud: ¿qué cohortes se parecen entre sí?
+
+Ahora que cada cohorte es un vector de 5 números (PAA), podemos medir **qué tan parecidas son dos cohortes** usando distancia euclidiana: dos cohortes con la misma trayectoria tendrán distancia 0; dos cohortes opuestas tendrán distancia alta.
+
+El mapa de calor siguiente muestra todas las distancias entre pares de cohortes. **Casillas oscuras (azul)** = cohortes muy similares. **Casillas claras (rojo)** = cohortes con trayectorias muy distintas.
+```
+
+---
+
+**INSERTAR después del heatmap de distancias y antes del dendrograma:**
+
+```markdown
+#### ¿Cómo leer el dendrograma?
+
+El dendrograma agrupa cohortes de menor a mayor distancia: las que se unen **abajo** (altura baja) son muy parecidas; las que se unen **arriba** se parecen menos. El corte horizontal que usamos define cuántos grupos de trayectoria queremos.
+
+Cada grupo de cohortes comparte una historia de rendimiento similar — aunque sus estudiantes, programas y regiones pueden ser distintos.
+```
+
+---
+
+**INSERTAR antes de la sección 8.5 (Lossy Counting):**
+
+```markdown
+### Lossy Counting — ¿Qué secuencias de cambio se repiten más?
+
+Dentro de cada secuencia SAX de 5 estados, hay **sub-secuencias de 2 y 3 pasos** que pueden repetirse entre cohortes. Por ejemplo, el patrón "Bajo→Alto" (dos estados consecutivos) puede aparecer en varias cohortes en distintos momentos.
+
+**Lossy Counting** es un algoritmo de conteo aproximado para flujos de datos: identifica cuáles de estas sub-secuencias superan un umbral mínimo de frecuencia (soporte), tolerando un pequeño margen de error controlado (ε = {{EPSILON_LC}}).
+
+> **¿Por qué importa?** Si el patrón "Medio→Bajo" aparece en muchas cohortes, significa que hay un momento estructural de caída en el programa — algo que vale la pena investigar.
+```
+
+---
+
+**INSERTAR después del bloque de Lossy Counting (tabla + gráfico) y antes del resumen ejecutivo:**
+
+```markdown
+#### Interpretación de los patrones encontrados
+
+Las sub-secuencias más frecuentes describen los "movimientos" típicos de rendimiento entre períodos consecutivos. Un alto soporte (cercano al 100%) en un patrón indica que **casi todas las cohortes** experimentaron ese tipo de transición en algún momento.
+
+Recuerda: con {{n_series}} cohortes, estos resultados son **exploratorios**. No son suficientes para hacer generalizaciones estadísticas, pero sí para identificar tendencias que justifiquen un análisis más profundo con más datos.
+```
+
+---
+
+### B3 — AJUSTES TRANSVERSALES DE NARRATIVA EN OTRAS FASES
+
+Estas son modificaciones menores en celdas Markdown ya existentes para mejorar la coherencia expositiva:
+
+**En Fase 0, sección 0.1 — Reemplazar el texto introductorio:**
+
+```markdown
+### ¿Cuántos registros tiene cada estudiante?
+
+El primer paso no es limpiar datos — es entender qué tipo de datos tenemos. Hay una diferencia fundamental entre:
+
+- **Dataset longitudinal:** un mismo estudiante tiene múltiples registros a lo largo del tiempo (se puede seguir su evolución).
+- **Dataset estático:** cada estudiante aparece una sola vez (es una "foto" del momento).
+
+Esta distinción define todo el análisis posterior: cómo eliminamos duplicados, y si podemos construir series de tiempo individuales o necesitamos agrupar por cohortes. La siguiente celda hace el diagnóstico automáticamente.
+```
+
+**En Fase 1, sección 1.5 — Añadir contexto antes de las cuatro estrategias:**
+
+```markdown
+#### ¿Por qué probar cuatro estrategias distintas?
+
+Cuando un dato falta, no existe una solución universalmente correcta. Cada estrategia tiene ventajas e inconvenientes según el tipo de variable y el porcentaje de ausencia:
+
+| Estrategia | Cuándo es buena | Riesgo |
+|---|---|---|
+| **Media** | Variables numéricas simétricas | Distorsiona distribuciones sesgadas |
+| **Mediana** | Variables con valores extremos | Subestima variabilidad real |
+| **Moda** | Variables categóricas | Sobrerepresenta la categoría dominante |
+| **Regresión** | Variables relacionadas con otras columnas | Mayor costo computacional |
+
+Generamos las cuatro versiones y las comparamos estadísticamente. El dataset final (`df_limpio`) usará la estrategia de **regresión logística** para variables binarias, por ser la más informada contextualmente.
+```
+
+**En Fase 2, sección 6.2 — Añadir contexto antes del gráfico K-distancia:**
+
+```markdown
+#### ¿Cómo elegimos el "radio" de cada grupo?
+
+DBSCAN necesita saber a qué distancia dos estudiantes se consideran "vecinos" para pertenecer al mismo grupo. Este parámetro se llama **eps**. Si eps es muy pequeño, casi todos quedan como ruido. Si es muy grande, todos caen en un único grupo.
+
+El **gráfico K-distancia** es la herramienta estándar para elegirlo: ordena los estudiantes por la distancia a su quinto vecino más cercano. El punto donde la curva "dobla" (el codo) marca el eps óptimo, porque es donde los grupos densos terminan y el ruido comienza.
+```
+
+**En Fase 3, sección 7.3 — Añadir contexto antes de ejecutar ECLAT:**
+
+```markdown
+#### ¿Cómo funciona ECLAT internamente?
+
+A diferencia de los algoritmos clásicos que leen las transacciones horizontalmente, **ECLAT usa listas verticales de IDs** (TID-lists): para cada característica, guarda el conjunto de estudiantes que la tienen. Encontrar cuántos estudiantes tienen simultáneamente dos características es tan simple como intersectar dos conjuntos — una operación muy eficiente.
+
+El resultado es una lista de "itemsets frecuentes": combinaciones de características que aparecen juntas en al menos el {{MIN_SUPPORT*100:.0f}}% de los registros.
+```
+
+---
+
+### B4 — PATRÓN PARA CELDAS DE INTERPRETACIÓN POST-VISUALIZACIÓN
+
+Para cada gráfico que **no tenga ya una celda de interpretación inmediatamente después**, el agente debe añadir una celda Markdown breve con esta estructura:
+
+```markdown
+> **¿Qué nos dice este gráfico?**  
+> [1-2 frases describiendo el hallazgo principal con datos concretos]  
+> [1 frase conectando el hallazgo con la siguiente fase o decisión analítica]
+```
+
+**Aplicar este patrón específicamente en:**
+- Después del heatmap de valores faltantes (sección 1.4)
+- Después de la gráfica comparativa de distribuciones de imputación (sección 1.5.5)
+- Después del gráfico K-distancia (sección 6.2)
+- Después del scatter PCA de DBSCAN (sección 6.5)
+- Después del scatter Soporte-Confianza-Lift de ECLAT (sección 7.5)
+- Después del grafo networkx (sección 7.5)
+
+**Ejemplo de implementación para el scatter ECLAT:**
+
+```markdown
+> **¿Qué nos dice este gráfico?**  
+> Cada punto es una regla: su posición horizontal indica qué tan común es (soporte), la vertical qué tan confiable (confianza), y el tamaño/color qué tan sorprendente es respecto al azar (lift). Las reglas más valiosas están en la esquina superior derecha con color verde oscuro.  
+> Las reglas con mayor lift se analizarán en detalle a continuación para identificar qué condiciones sociodemográficas se asocian más al alto rendimiento académico.
+```
+
+---
+
+## ORDEN DE IMPLEMENTACIÓN
+
+| Prioridad | ID | Descripción | Dónde |
 |---|---|---|---|
-| 🔴 1 | CRÍTICO 1 | Bug DBSCAN — dos objetos inconsistentes | Corrección técnica |
-| 🔴 2 | CRÍTICO 2 | Análisis de ruido vacío — documentar y redirigir | Coherencia analítica |
-| 🔴 3 | CRÍTICO 3 | Red networkx faltante | Requerimiento incumplido |
-| 🟠 4 | ANALÍTICO 1 | EDA visual en Fase 1 | Completitud de análisis |
-| 🟠 5 | ANALÍTICO 4 | Rejilla de eps documentada | Transparencia metodológica |
-| 🟠 6 | ANALÍTICO 5 | PAA vs original visualizado | Validación de compresión |
-| 🟡 7 | MEJORA 1 | Perfil sociodemográfico por cluster | Conexión Fase 2 → Fase 3 |
-| 🟡 8 | MEJORA 2 | Evolución temporal global | Contextualización Fase 4 |
-| 🟡 9 | MEJORA 3 | Interpretación dinámica de reglas | Reproducibilidad |
-| 🟡 10 | MEJORA 4 | Trayectorias con fechas reales | Legibilidad |
-| 🟢 11 | AJUSTE 1 | Reporte imputación regresión | Documentación |
-| 🟢 12 | AJUSTE 2 | Verificación nulos Fase 1 | Criterio de salida |
-| 🟢 13 | AJUSTE 3 | Tabla clusters dinámica | Robustez presentación |
+| 🔴 1 | A1 | Reemplazar gráfico de trayectorias | Sección 8.6 |
+| 🔴 2 | A2 | Reemplazar gráfico SAX por heatmap + barras semánticas | Sección 8.6 |
+| 🔴 3 | A3 | Reemplazar Lossy Counting con tabla + visualización enriquecida | Secciones 8.5 y 8.6 |
+| 🟠 4 | B2 | Añadir 8 celdas Markdown narrativas en Fase 4 | Sección 8.1–8.5 |
+| 🟡 5 | B3 | Ajustar 4 celdas Markdown existentes en Fases 0, 1, 2, 3 | Varias |
+| 🟢 6 | B4 | Añadir celdas de interpretación post-gráfico | 6 ubicaciones |
 
 ---
 
-## DIRECTRICES PARA EL AGENTE AL IMPLEMENTAR
+## DIRECTRICES PARA EL AGENTE
 
-1. **No reescribir** celdas que no están mencionadas en este prompt. Solo insertar las celdas nuevas o modificar las líneas específicas indicadas.
-2. **Preservar todos los nombres de variables** existentes (`df_limpio`, `rules_df`, `series_df`, etc.).
-3. **Mantener el estilo visual** global: `sns.set_theme`, `plt.rcParams`, paletas `viridis`/`YlOrRd`/`coolwarm` según el tipo de gráfico.
-4. **Cada celda nueva** debe iniciar con `# Propósito: ...` como patrón del notebook.
-5. **Todo texto visible** (títulos, labels, prints) en español.
-6. **Al implementar CRÍTICO 1**, verificar que `n_core`, `n_border` en las métricas usen el objeto DBSCAN corregido.
-7. **Al implementar MEJORA 4**, respetar la bifurcación `RAMA_TEMPORAL` para no romper el caso Rama A.
+1. **No tocar** ninguna función utilitaria del bloque de utilidades ni ningún código de Fases 0, 1, 2 o 3 que no esté mencionado explícitamente.
+2. En las celdas Markdown de B2, reemplazar `{{EPSILON_LC}}` y `{{n_series}}` con los valores reales de las variables Python correspondientes usando f-strings si la celda es de código, o con los valores conocidos del análisis si es celda Markdown estática.
+3. Mantener el estilo visual global (`sns.set_theme`, paletas `viridis`/`coolwarm`/`YlOrRd`). Las paletas semánticas nuevas (verde mejora, rojo deterioro) son excepciones justificadas por su valor comunicativo.
+4. Todo texto visible en **español**.
+5. Cada celda de código nueva debe iniciar con `# Propósito: ...`.
+6. Verificar que `matplotlib.dates` esté disponible (es parte de matplotlib estándar) antes de usar `mdates.DateFormatter`.
+7. El `interpretar_sax` y `color_tendencia` son funciones locales de celda — no añadirlas al bloque de utilidades global.
 
 ---
 
-*Prompt de mejora generado a partir del análisis del notebook main.ipynb*  
-*Versión: 1.0 | Basado en: system prompt MINERÍA DE DATOS v1.0*
+*Prompt de mejora focalizado — Fase 4 y coherencia narrativa*  
+*Basado en análisis del notebook post-mejoras (versión 2)*
