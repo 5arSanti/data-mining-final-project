@@ -167,8 +167,14 @@ cells.append(md("""### 1.1 Normalización de nombres de columnas
 
 Se estandarizan los nombres (minúsculas, sin espacios ni tildes) para facilitar el código reutilizable de los talleres.
 """))
-cells.append(code("""# Propósito: normalizar nombres de columnas.
+cells.append(code("""# Propósito: normalizar nombres de columnas y codificar estrato como numérico.
 df = normalizar_nombres_columnas(df_raw)
+
+if 'estrato' in df.columns:
+    df['estrato'] = normalizar_estrato(df['estrato'])
+    print('Estrato codificado (1-6); Sin estratificar / Zona rural → NaN para imputación posterior')
+    display(df['estrato'].value_counts(dropna=False).sort_index())
+
 print(f'Columnas normalizadas: {len(df.columns)}')
 df.columns.tolist()[:12]
 """))
@@ -183,27 +189,41 @@ df.info()
 display(df.describe(include='all').T.head(15))
 """))
 
-cells.append(code("""# Propósito: análisis exploratorio visual antes de la limpieza.
-fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-for ax, col in zip(axes, ['puntaje', 'nivel', 'estrato']):
-    if col in df.columns:
-        df[col].hist(bins=25, ax=ax, color='steelblue', edgecolor='white')
-        ax.set_title(f'Distribución: {col}')
-        ax.set_xlabel(col)
-plt.suptitle('Distribución de variables numéricas (datos crudos)', fontweight='bold')
-plt.tight_layout()
-plt.show()
+cells.append(code("""# Propósito: análisis exploratorio visual antes de la limpieza (gráficos independientes).
 
-fig, axes = plt.subplots(1, 3, figsize=(16, 5))
-for ax, col in zip(axes, ['genero', 'region', 'modalidad']):
-    if col in df.columns:
-        vc = df[col].value_counts().head(10)
-        vc.plot(kind='bar', ax=ax, color='teal', edgecolor='white')
-        ax.set_title(f'{col} (top 10)')
-        ax.tick_params(axis='x', rotation=45)
-plt.suptitle('Variables categóricas principales', fontweight='bold')
-plt.tight_layout()
-plt.show()
+# Variables numéricas: una figura por variable
+for col in ['puntaje', 'nivel', 'estrato']:
+    if col not in df.columns:
+        continue
+    serie = pd.to_numeric(df[col], errors='coerce')
+    fig, ax = plt.subplots(figsize=(6, 4))
+    if col == 'estrato':
+        vc = serie.value_counts().sort_index()
+        vc.plot(kind='bar', ax=ax, color='steelblue', edgecolor='white')
+        ax.set_xlabel('Estrato (1-6)')
+        ax.set_ylabel('Frecuencia')
+        ax.set_title('Distribución: estrato socioeconómico')
+    else:
+        serie.dropna().hist(bins=25, ax=ax, color='steelblue', edgecolor='white')
+        ax.set_xlabel(col)
+        ax.set_ylabel('Frecuencia')
+        ax.set_title(f'Distribución: {col}')
+    plt.tight_layout()
+    plt.show()
+
+# Variables categóricas: una figura por variable
+for col in ['genero', 'region', 'modalidad']:
+    if col not in df.columns:
+        continue
+    fig, ax = plt.subplots(figsize=(7, 4))
+    vc = df[col].value_counts().head(10)
+    vc.plot(kind='bar', ax=ax, color='teal', edgecolor='white')
+    ax.set_title(f'{col} (top 10)')
+    ax.set_xlabel(col)
+    ax.set_ylabel('Frecuencia')
+    ax.tick_params(axis='x', rotation=45)
+    plt.tight_layout()
+    plt.show()
 
 cols_corr = [c for c in ['puntaje', 'nivel', 'estrato'] if c in df.columns]
 if len(cols_corr) >= 2:
@@ -211,7 +231,7 @@ if len(cols_corr) >= 2:
     plt.figure(figsize=(6, 4))
     sns.heatmap(df_num_corr.corr(), annot=True, fmt='.2f',
                 cmap='coolwarm', vmin=-1, vmax=1, linewidths=0.5)
-    plt.title('Correlación entre variables numéricas (datos crudos)')
+    plt.title('Correlación entre variables numéricas')
     plt.tight_layout()
     plt.show()
 """))

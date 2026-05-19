@@ -1,5 +1,28 @@
 # Propósito: funciones auxiliares del pipeline (celda de utilidades del notebook).
 
+import re
+
+
+def normalizar_estrato(serie):
+    # Convierte etiquetas tipo "Estrato 1" a entero 1-6; categorías especiales → NaN.
+    def _map_valor(valor):
+        if pd.isna(valor):
+            return np.nan
+        texto = quitar_tildes_texto(str(valor).strip().lower())
+        if texto.startswith('estrato'):
+            match = re.search(r'(\d+)', texto)
+            if match:
+                return float(match.group(1))
+        if texto in ('sin estratificar', 'zona rural', 'no estratificado', 'no aplica'):
+            return np.nan
+        numerico = pd.to_numeric(texto, errors='coerce')
+        if pd.notna(numerico) and 1 <= numerico <= 6:
+            return float(numerico)
+        return np.nan
+
+    return serie.map(_map_valor)
+
+
 def asegurar_numericos(df, columnas):
     # Convierte columnas a tipo numérico para imputación y escalamiento.
     out = df.copy()
@@ -143,6 +166,15 @@ def validar_y_normalizar(df):
             invalidos = (df_clean[col] < 0).sum()
             inconsistencias[col] = int(invalidos)
             df_clean.loc[df_clean[col] < 0, col] = np.nan
+
+    if 'estrato' in df_clean.columns:
+        if df_clean['estrato'].dtype == object or df_clean['estrato'].dtype.name == 'string':
+            df_clean['estrato'] = normalizar_estrato(df_clean['estrato'])
+        else:
+            df_clean['estrato'] = pd.to_numeric(df_clean['estrato'], errors='coerce')
+        fuera_rango = ((df_clean['estrato'] < 1) | (df_clean['estrato'] > 6)).sum()
+        inconsistencias['estrato'] = int(fuera_rango)
+        df_clean.loc[(df_clean['estrato'] < 1) | (df_clean['estrato'] > 6), 'estrato'] = np.nan
 
     columnas_booleanas = [
         'cabeza_de_familia', 'es_campesino', 'victima_del_conflicto_armado',
