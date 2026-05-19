@@ -91,13 +91,14 @@ cells.append(code(UTILS + "\nprint('Utilidades definidas.')\n"))
 cells.append(md("""---
 ## Fase 0 — Diagnóstico de granularidad temporal
 
-### 0.1 Objetivo del diagnóstico
+### ¿Cuántos registros tiene cada estudiante?
 
-Antes de limpiar o deduplicar, determinamos si cada estudiante (`id`) tiene **un solo registro** (dataset estático) o **varios registros en el tiempo** (longitudinal). Esta decisión define:
-- La clave de deduplicación en Fase 1.
-- Cómo construir series temporales en Fase 4.
+El primer paso no es limpiar datos — es entender qué tipo de datos tenemos. Hay una diferencia fundamental entre:
 
-**Umbral (CONTEXT):** si más del **10%** de los IDs tienen más de un registro → **Rama A**; si no → **Rama B**.
+- **Dataset longitudinal:** un mismo estudiante tiene múltiples registros a lo largo del tiempo (se puede seguir su evolución).
+- **Dataset estático:** cada estudiante aparece una sola vez (es una "foto" del momento).
+
+Esta distinción define todo el análisis posterior: cómo eliminamos duplicados, y si podemos construir series de tiempo individuales o necesitamos agrupar por cohortes. La siguiente celda hace el diagnóstico automáticamente.
 """))
 
 cells.append(md("""#### 0.1.1 Conteo de registros por Id
@@ -303,9 +304,28 @@ if not tabla_nulos.empty:
     plt.show()
 """))
 
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> Las franjas horizontales marcan qué columnas tienen datos ausentes y en qué proporción; a mayor densidad de color, más filas afectadas por esa variable.  
+> Esta lectura guía qué estrategia de imputación conviene en la sección 1.5 y evita perder registros de forma indiscriminada.
+"""))
+
 cells.append(md("""### 1.5 Imputación de valores faltantes
 
 Se construyen **cuatro versiones** del dataset para comparar estrategias. El maestro final será `df_regresion` tras validación.
+"""))
+
+cells.append(md("""#### ¿Por qué probar cuatro estrategias distintas?
+
+Cuando un dato falta, no existe una solución universalmente correcta. Cada estrategia tiene ventajas e inconvenientes según el tipo de variable y el porcentaje de ausencia:
+
+| Estrategia | Cuándo es buena | Riesgo |
+|---|---|---|
+| **Media** | Variables numéricas simétricas | Distorsiona distribuciones sesgadas |
+| **Mediana** | Variables con valores extremos | Subestima variabilidad real |
+| **Moda** | Variables categóricas | Sobrerepresenta la categoría dominante |
+| **Regresión** | Variables relacionadas con otras columnas | Mayor costo computacional |
+
+Generamos las cuatro versiones y las comparamos estadísticamente. El dataset final (`df_limpio`) usará la estrategia de **regresión logística** para variables binarias, por ser la más informada contextualmente.
 """))
 
 cells.append(md("""#### 1.5.1 Imputación por media
@@ -435,6 +455,11 @@ plt.suptitle('Impacto de estrategias de imputación en distribución de puntaje'
              fontweight='bold')
 plt.tight_layout()
 plt.show()
+"""))
+
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> Las barras y los histogramas comparan si cada estrategia desplaza la media o aplana la distribución de `puntaje`, `nivel` y `estrato` respecto al dataset original.  
+> Cuando las curvas imputadas se superponen al histograma gris, elegimos regresión logística como base de `df_limpio` para el clustering y las reglas.
 """))
 
 cells.append(md("""**Decisión:** se adopta `df_regresion` por coherencia con correlaciones entre variables (Taller de Preprocesamiento).
@@ -615,6 +640,13 @@ El gráfico K-distancia (distancia al k-ésimo vecino ordenada) permite estimar 
 
 `min_samples = 5` (vecinos mínimos para núcleo denso).
 """))
+
+cells.append(md("""#### ¿Cómo elegimos el "radio" de cada grupo?
+
+DBSCAN necesita saber a qué distancia dos estudiantes se consideran "vecinos" para pertenecer al mismo grupo. Este parámetro se llama **eps**. Si eps es muy pequeño, casi todos quedan como ruido. Si es muy grande, todos caen en un único grupo.
+
+El **gráfico K-distancia** es la herramienta estándar para elegirlo: ordena los estudiantes por la distancia a su quinto vecino más cercano. El punto donde la curva "dobla" (el codo) marca el eps óptimo, porque es donde los grupos densos terminan y el ruido comienza.
+"""))
 cells.append(code("""# Propósito: gráfico K-distancia y eps por codo.
 k = 5
 min_samples_elegido = 5
@@ -639,6 +671,11 @@ plt.show()
 
 print(f'eps inicial (codo): {eps_elegido:.4f}')
 print(f'min_samples: {min_samples_elegido}')
+"""))
+
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> La curva decreciente muestra cómo crece la distancia al quinto vecino más cercano; la línea roja marca el **codo**, donde termina la zona densa y empieza el ruido.  
+> Ese valor de eps alimenta el entrenamiento DBSCAN de la sección 6.3 y la rejilla de ajuste si hiciera falta refinarlo.
 """))
 
 cells.append(md("""### 6.3 Entrenamiento DBSCAN y ajuste de hiperparámetros
@@ -735,6 +772,11 @@ plt.title('DBSCAN — PCA 2D')
 plt.legend(bbox_to_anchor=(1.02, 1), fontsize=7)
 plt.tight_layout()
 plt.show()
+"""))
+
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> Cada color agrupa estudiantes con perfiles sociodemográficos y académicos similares en el plano PCA; los puntos grises son **ruido** (atípicos que no encajan en ningún grupo denso).  
+> La separación visible entre clusters justifica perfilar cada grupo en 6.6 y usar `cluster_dbscan` como item en las reglas de asociación.
 """))
 
 cells.append(code("""# Propósito: barras y boxplot por cluster.
@@ -917,6 +959,13 @@ cells.append(md("""### 7.3 Algoritmo ECLAT
 
 Itemsets frecuentes con TID-lists verticales (`run_eclat`).
 """))
+
+cells.append(md("""#### ¿Cómo funciona ECLAT internamente?
+
+A diferencia de los algoritmos clásicos que leen las transacciones horizontalmente, **ECLAT usa listas verticales de IDs** (TID-lists): para cada característica, guarda el conjunto de estudiantes que la tienen. Encontrar cuántos estudiantes tienen simultáneamente dos características es tan simple como intersectar dos conjuntos — una operación muy eficiente.
+
+El resultado es una lista de "itemsets frecuentes": combinaciones de características que aparecen juntas en al menos el 15% de los registros.
+"""))
 cells.append(code("""# Propósito: ejecutar ECLAT.
 freq_df, support_cache, productos_df = run_eclat(
     df_ohe, MIN_SUPPORT, MAX_ITEMSET, product_cols=PRODUCT_COLUMNS,
@@ -985,7 +1034,7 @@ cells.append(md("""### 7.5 Visualizaciones de reglas
 
 Scatter soporte-confianza, heatmap de métricas, red de afinidad e histogramas.
 """))
-cells.append(code("""# Propósito: visualizaciones ECLAT.
+cells.append(code("""# Propósito: scatter soporte-confianza-lift (ECLAT).
 if rules_df.empty:
     print('Sin reglas para visualizar.')
 else:
@@ -999,7 +1048,15 @@ else:
     plt.title('Reglas de asociación (tamaño = Lift)')
     plt.tight_layout()
     plt.show()
+"""))
 
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> Cada punto es una regla: su posición horizontal indica qué tan común es (soporte), la vertical qué tan confiable (confianza), y el tamaño/color qué tan sorprendente es respecto al azar (lift). Las reglas más valiosas están en la esquina superior derecha con color verde oscuro.  
+> Las reglas con mayor lift se analizarán en detalle a continuación para identificar qué condiciones sociodemográficas se asocian más al alto rendimiento académico.
+"""))
+
+cells.append(code("""# Propósito: heatmap y histogramas de métricas de reglas.
+if not rules_df.empty:
     top_rules = rules_df.head(min(15, len(rules_df)))
     if len(top_rules) >= 2:
         labels_h = [f"{r['antecedent'][:18]}→{r['consequent'][:12]}" for _, r in top_rules.iterrows()]
@@ -1018,8 +1075,9 @@ else:
     plt.suptitle('Distribución de métricas de reglas')
     plt.tight_layout()
     plt.show()
+"""))
 
-# Propósito: red de afinidad entre antecedentes y consecuentes (top 25 reglas por affinity).
+cells.append(code("""# Propósito: red de afinidad entre antecedentes y consecuentes (top 25 reglas por affinity).
 if not rules_df.empty:
     top_net = rules_df.head(min(25, len(rules_df)))
     graph = nx.DiGraph()
@@ -1057,6 +1115,11 @@ if not rules_df.empty:
     plt.show()
 else:
     print('Sin reglas suficientes para construir red de afinidad.')
+"""))
+
+cells.append(md("""> **¿Qué nos dice este gráfico?**  
+> Los nodos azules son condiciones antecedentes, los verdes consecuencias (p. ej. alto puntaje); las flechas más gruesas unen reglas con mayor lift.  
+> Esta red resume de un vistazo qué variables sociodemográficas convergen hacia los mismos resultados académicos antes de pasar al análisis temporal por cohortes.
 """))
 
 cells.append(md("""### 7.6 ECLAT segmentado
@@ -1133,6 +1196,14 @@ cells.append(md("""### 8.1 Estructuración temporal y diagnóstico de cobertura
 
 **Rama activa:** según `RAMA_TEMPORAL`. En Rama B se compara cuántas series válidas (≥3 puntos) produce cada dimensión de agrupación.
 """))
+
+cells.append(md("""### ¿Cómo cambia el rendimiento con el tiempo?
+
+Antes de analizar cohortes por separado, miramos el comportamiento del **puntaje promedio de todos los estudiantes mes a mes**. Esto nos da el contexto global: ¿hay meses de alto rendimiento? ¿El programa mejora a lo largo del tiempo?
+
+La banda sombreada muestra cuánto varían los puntajes dentro de cada mes (a mayor banda, mayor desigualdad entre estudiantes en ese período).
+"""))
+
 cells.append(code("""# Propósito: exploración temporal previa a construcción de series.
 if 'fecha_realizacion' in df_limpio.columns:
     df_temp = df_limpio.dropna(subset=['fecha_realizacion', 'puntaje'])
@@ -1166,6 +1237,16 @@ if 'fecha_realizacion' in df_limpio.columns:
     plt.tight_layout()
     plt.show()
 """))
+
+cells.append(md("""### ¿Qué decidimos analizar y cómo?
+
+El dataset es principalmente estático: casi cada estudiante tiene un único registro (**Rama B**). Esto significa que no podemos seguir a cada persona individualmente en el tiempo.
+
+La solución: agrupar estudiantes por **cohorte** (grupo de inscripción) y calcular el puntaje promedio por fecha para cada cohorte. Así obtenemos **una curva de evolución por cohorte**, que sí podemos comparar.
+
+La tabla siguiente muestra qué agrupaciones tienen suficientes puntos temporales para ser analizadas (mínimo 3 fechas distintas).
+"""))
+
 cells.append(code("""# Propósito: diagnóstico temporal y construccion de series_df.
 N_SEGMENTS = 5
 SIGMA_MIN = 0.05
@@ -1204,6 +1285,13 @@ plt.tight_layout()
 plt.show()
 """))
 
+cells.append(md("""### Paso 1 de 3 — Simplificación: de curvas complejas a 5 puntos representativos (PAA)
+
+Cada cohorte tiene puntajes en múltiples fechas, pero con diferentes cantidades de registros. Para **comparar cohortes de forma justa**, necesitamos que todas tengan la misma "forma" numérica.
+
+**PAA (Piecewise Aggregate Approximation)** divide cada curva en 5 segmentos iguales y calcula el promedio de cada uno. El resultado: cada cohorte queda representada por **5 números** en lugar de decenas de fechas. Las gráficas siguientes muestran que esta compresión preserva la forma esencial de la curva.
+"""))
+
 cells.append(md("""### 8.2 PAA y SAX con breakpoints globales
 
 **PAA** reduce cada serie a `N_SEGMENTS` medias segmentales.
@@ -1220,8 +1308,19 @@ series_df['secuencia_sax'] = series_df['serie_paa'].apply(
 )
 display(series_df[['id', 'grupo', 'secuencia_sax']].head(10) if 'grupo' in series_df.columns
         else series_df[['id', 'secuencia_sax']].head(10))
+"""))
 
-# Propósito: visualizar PAA vs serie original para validar N_SEGMENTS.
+cells.append(md("""### Paso 2 de 3 — Traducción: de números a palabras (SAX)
+
+Con los 5 puntos PAA de cada cohorte, calculamos dos umbrales globales de puntaje (válidos para **todas** las cohortes por igual). Cada uno de los 5 puntos se convierte entonces en una etiqueta:
+- 🔴 **Bajo** — puntaje en el tercio inferior del corpus
+- 🟡 **Medio** — puntaje en el tercio central
+- 🟢 **Alto** — puntaje en el tercio superior
+
+El resultado es una "frase" de 5 palabras por cohorte, como **Alto-Alto-Medio-Alto-Bajo**, que resume su historia de rendimiento de forma legible.
+"""))
+
+cells.append(code("""# Propósito: visualizar PAA vs serie original para validar N_SEGMENTS.
 n_ejemplo = min(3, len(series_df))
 fig, axes = plt.subplots(1, n_ejemplo, figsize=(15, 4))
 if n_ejemplo == 1:
@@ -1246,6 +1345,136 @@ plt.tight_layout()
 plt.show()
 """))
 
+cells.append(code("""# Propósito: dos visualizaciones SAX complementarias.
+# (1) Mapa de calor: cohorte × segmento temporal, coloreado por nivel (Bajo/Medio/Alto).
+# (2) Barra de frecuencia con color semántico y etiqueta narrativa.
+
+COLORES_SAX = {'Bajo': '#E74C3C', 'Medio': '#F1C40F', 'Alto': '#27AE60'}
+NIVELES_SAX = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+
+# --- Visualización 1: Heatmap cohorte × segmento temporal ---
+sax_matrix_rows = []
+for _, row in series_df.iterrows():
+    estados = str(row['secuencia_sax']).split('-')
+    if len(estados) == N_SEGMENTS:
+        sax_matrix_rows.append({
+            'grupo': str(row['grupo'])[:20],
+            **{f'Seg {i+1}': NIVELES_SAX.get(e, -1) for i, e in enumerate(estados)}
+        })
+
+if sax_matrix_rows:
+    df_sax_heat = pd.DataFrame(sax_matrix_rows).set_index('grupo')
+    seg_cols = [c for c in df_sax_heat.columns if c.startswith('Seg')]
+
+    fig, ax = plt.subplots(figsize=(max(8, N_SEGMENTS * 1.4), max(4, len(df_sax_heat) * 0.45)))
+    cmap_sax = plt.cm.colors.ListedColormap(['#E74C3C', '#F1C40F', '#27AE60'])
+
+    ax.imshow(df_sax_heat[seg_cols].values, cmap=cmap_sax,
+              vmin=0, vmax=2, aspect='auto')
+
+    ax.set_xticks(range(len(seg_cols)))
+    ax.set_xticklabels([f'Segmento {i+1}\\n(período {i+1}/{N_SEGMENTS})'
+                        for i in range(len(seg_cols))], fontsize=9)
+    ax.set_yticks(range(len(df_sax_heat)))
+    ax.set_yticklabels(df_sax_heat.index.tolist(), fontsize=9)
+
+    for i in range(len(df_sax_heat)):
+        for j in range(len(seg_cols)):
+            val = df_sax_heat[seg_cols].iloc[i, j]
+            etiqueta = {0: 'Bajo', 1: 'Medio', 2: 'Alto'}.get(val, '?')
+            color_texto = 'white' if val != 1 else 'black'
+            ax.text(j, i, etiqueta, ha='center', va='center',
+                    fontsize=8.5, fontweight='bold', color=color_texto)
+
+    from matplotlib.patches import Patch
+    legend_elems = [Patch(facecolor=c, label=n)
+                    for n, c in COLORES_SAX.items()]
+    ax.legend(handles=legend_elems, loc='upper right',
+              bbox_to_anchor=(1.18, 1), title='Nivel de puntaje', fontsize=9)
+
+    ax.set_title('Trayectoria SAX por cohorte — nivel de puntaje en cada período',
+                 fontsize=12, fontweight='bold', pad=12)
+    ax.set_xlabel('Segmento de tiempo (PAA)', fontsize=10)
+    ax.set_ylabel(dim_usada.capitalize(), fontsize=10)
+    plt.tight_layout()
+    plt.show()
+"""))
+
+cells.append(md("""#### ¿Qué revela el mapa de trayectorias?
+
+Cada fila es una cohorte; cada columna es uno de los 5 períodos en que dividimos el tiempo. El color muestra si el puntaje en ese período fue Bajo, Medio o Alto respecto al resto de cohortes.
+
+Cohortes con **muchas celdas verdes** sostienen buen rendimiento a lo largo del tiempo. Cohortes con transiciones de rojo a verde muestran **mejora progresiva**. Cohortes que alternan sin patrón claro son **irregulares**.
+"""))
+
+cells.append(code("""# Propósito: frecuencia de patrones SAX con etiqueta narrativa.
+
+def interpretar_sax(secuencia_str):
+    '''Genera etiqueta narrativa automática para una secuencia SAX.'''
+    partes = secuencia_str.split('-')
+    mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+    vals = [mapa.get(p, 1) for p in partes]
+    if not vals:
+        return 'Sin datos'
+    tendencia = vals[-1] - vals[0]
+    varianza = max(vals) - min(vals)
+    if varianza == 0:
+        if vals[0] == 2: return '🟢 Estable alta'
+        if vals[0] == 1: return '🟡 Estable media'
+        return '🔴 Estable baja'
+    if tendencia > 0:
+        return '📈 Mejora progresiva'
+    if tendencia < 0:
+        return '📉 Deterioro progresivo'
+    return '〰️ Fluctuante'
+
+vc_sax = series_df['secuencia_sax'].value_counts().head(12)
+if not vc_sax.empty:
+    etiquetas = [f"{seq}\\n({interpretar_sax(seq)})" for seq in vc_sax.index]
+    colores_barras = []
+    for seq in vc_sax.index:
+        tend = interpretar_sax(seq)
+        if 'Mejora' in tend: colores_barras.append('#27AE60')
+        elif 'Deterioro' in tend: colores_barras.append('#E74C3C')
+        elif 'alta' in tend: colores_barras.append('#2ECC71')
+        elif 'baja' in tend: colores_barras.append('#E67E22')
+        else: colores_barras.append('#95A5A6')
+
+    fig, ax = plt.subplots(figsize=(10, max(4, len(vc_sax) * 0.6)))
+    bars = ax.barh(etiquetas[::-1], vc_sax.values[::-1],
+                   color=colores_barras[::-1], edgecolor='white', height=0.65)
+
+    for bar, val in zip(bars, vc_sax.values[::-1]):
+        sufijo = 's' if val > 1 else ''
+        ax.text(bar.get_width() + 0.05, bar.get_y() + bar.get_height() / 2,
+                f'{val} cohorte{sufijo}',
+                va='center', fontsize=9)
+
+    ax.set_xlabel('Número de cohortes con este patrón', fontsize=10)
+    ax.set_title('Patrones de evolución académica más frecuentes (SAX)\\n'
+                 'Cada barra = un patrón de trayectoria; color = tipo de evolución',
+                 fontsize=11, fontweight='bold')
+    ax.set_xlim(0, vc_sax.max() + 2)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    plt.tight_layout()
+    plt.show()
+"""))
+
+cells.append(md("""#### ¿Cuántas cohortes comparten el mismo patrón?
+
+La barra más larga indica el patrón de evolución más común entre todas las cohortes. El color indica si ese patrón representa una trayectoria de **mejora** (verde), **deterioro** (rojo), **estabilidad** (azul) o **fluctuación** (naranja).
+
+Un patrón muy frecuente sugiere que hay condiciones estructurales del programa (no accidentales) que llevan a ese tipo de trayectoria.
+"""))
+
+cells.append(md("""### Paso 3 de 3 — Similitud: ¿qué cohortes se parecen entre sí?
+
+Ahora que cada cohorte es un vector de 5 números (PAA), podemos medir **qué tan parecidas son dos cohortes** usando distancia euclidiana: dos cohortes con la misma trayectoria tendrán distancia 0; dos cohortes opuestas tendrán distancia alta.
+
+El mapa de calor siguiente muestra todas las distancias entre pares de cohortes. **Casillas oscuras (azul)** = cohortes muy similares. **Casillas claras (rojo)** = cohortes con trayectorias muy distintas.
+"""))
+
 cells.append(md("""### 8.3 Búsqueda por similitud (distancia euclidiana sobre PAA)
 
 Matriz de distancias entre representaciones PAA. Muestra aleatoria si hay más de 200 series.
@@ -1266,6 +1495,13 @@ sns.heatmap(dist_matrix, cmap='coolwarm', xticklabels=labels_hm, yticklabels=lab
 plt.title(f'Matriz de distancias PAA (n={len(sub_series)})')
 plt.tight_layout()
 plt.show()
+"""))
+
+cells.append(md("""#### ¿Cómo leer el dendrograma?
+
+El dendrograma agrupa cohortes de menor a mayor distancia: las que se unen **abajo** (altura baja) son muy parecidas; las que se unen **arriba** se parecen menos. El corte horizontal que usamos define cuántos grupos de trayectoria queremos.
+
+Cada grupo de cohortes comparte una historia de rendimiento similar — aunque sus estudiantes, programas y regiones pueden ser distintos.
 """))
 
 cells.append(md("""### 8.4 Clustering jerárquico de trayectorias
@@ -1295,11 +1531,20 @@ else:
     print('Muy pocas series para clustering jerárquico.')
 """))
 
+cells.append(md("""### Lossy Counting — ¿Qué secuencias de cambio se repiten más?
+
+Dentro de cada secuencia SAX de 5 estados, hay **sub-secuencias de 2 y 3 pasos** que pueden repetirse entre cohortes. Por ejemplo, el patrón "Bajo→Alto" (dos estados consecutivos) puede aparecer en varias cohortes en distintos momentos.
+
+**Lossy Counting** es un algoritmo de conteo aproximado para flujos de datos: identifica cuáles de estas sub-secuencias superan un umbral mínimo de frecuencia (soporte), tolerando un pequeño margen de error controlado (ε = 0.01).
+
+> **¿Por qué importa?** Si el patrón "Medio→Bajo" aparece en muchas cohortes, significa que hay un momento estructural de caída en el programa — algo que vale la pena investigar.
+"""))
+
 cells.append(md("""### 8.5 Lossy Counting sobre sub-secuencias SAX
 
 Extracción de sub-secuencias de longitud 2 y 3; frecuencias aproximadas con soporte mínimo `SIGMA_MIN`.
 """))
-cells.append(code("""# Propósito: Lossy Counting.
+cells.append(code("""# Propósito: Lossy Counting sobre sub-secuencias SAX con tabla interpretada.
 secuencias = series_df['secuencia_sax'].dropna().tolist()
 stream_2 = extraer_subsecuencias(secuencias, 2)
 stream_3 = extraer_subsecuencias(secuencias, 3)
@@ -1311,62 +1556,220 @@ n_series = len(series_df)
 patrones_2 = {k: v / n_series for k, v in frec_2.items() if v / n_series >= SIGMA_MIN}
 patrones_3 = {k: v / n_series for k, v in frec_3.items() if v / n_series >= SIGMA_MIN}
 
-print('Patrones longitud 2 (soporte >= SIGMA_MIN):')
-for k, v in sorted(patrones_2.items(), key=lambda x: -x[1])[:12]:
-    print(f'  {k}: {v:.1%}')
-print('Patrones longitud 3:')
-for k, v in sorted(patrones_3.items(), key=lambda x: -x[1])[:12]:
-    print(f'  {k}: {v:.1%}')
+def tabla_patrones(patrones_dict, n_total, longitud):
+    '''Construye DataFrame interpretado de sub-secuencias frecuentes.'''
+    if not patrones_dict:
+        return pd.DataFrame(columns=['sub_secuencia', 'soporte_%', 'cohortes_aprox', 'interpretacion'])
+
+    def interpretar_subsec(s):
+        partes = s.split('-')
+        mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+        vals = [mapa.get(p, 1) for p in partes]
+        if len(vals) < 2:
+            return 'Sin tendencia'
+        if vals[-1] > vals[0]: return '↑ Mejora'
+        if vals[-1] < vals[0]: return '↓ Deterioro'
+        if max(vals) - min(vals) == 0: return '→ Estable'
+        return '↕ Fluctúa'
+
+    filas = []
+    for k, v in sorted(patrones_dict.items(), key=lambda x: -x[1]):
+        filas.append({
+            'Sub-secuencia': k,
+            'Soporte (%)': f"{v:.1%}",
+            f'Cohortes (~/{n_total})': f"~{round(v * n_total)}",
+            'Tendencia': interpretar_subsec(k)
+        })
+    return pd.DataFrame(filas)
+
+print(f"\\n{'='*60}")
+print(f"LOSSY COUNTING — Sub-secuencias de longitud 2")
+print(f"(parámetros: ε={EPSILON_LC}, σ_min={SIGMA_MIN}, corpus={n_series} series)")
+print(f"{'='*60}")
+df_pat2 = tabla_patrones(patrones_2, n_series, 2)
+if not df_pat2.empty:
+    display(df_pat2)
+else:
+    print("No se encontraron sub-secuencias de longitud 2 con soporte suficiente.")
+
+print(f"\\n{'='*60}")
+print(f"LOSSY COUNTING — Sub-secuencias de longitud 3")
+print(f"{'='*60}")
+df_pat3 = tabla_patrones(patrones_3, n_series, 3)
+if not df_pat3.empty:
+    display(df_pat3)
+else:
+    print("No se encontraron sub-secuencias de longitud 3 con soporte suficiente.")
+    patrones_3_relaxed = {k: v / n_series for k, v in frec_3.items()
+                          if v / n_series >= max(SIGMA_MIN * 0.5, 1/n_series)}
+    if patrones_3_relaxed:
+        print(f"\\n  (Con σ_min relajado a {max(SIGMA_MIN*0.5, 1/n_series):.2f}:)")
+        display(tabla_patrones(patrones_3_relaxed, n_series, 3))
 """))
 
 cells.append(md("""### 8.6 Visualizaciones finales
 
-Trayectorias de puntaje (muestra), secuencias SAX más frecuentes y patrones Lossy.
+Trayectorias de puntaje por cohorte, sub-secuencias Lossy Counting y conexión con cohortes.
 """))
-cells.append(code("""# Propósito: gráficas finales Fase 4.
-muestra = series_df.head(min(12, len(series_df)))
-plt.figure(figsize=(12, 5))
+cells.append(code("""# Propósito: trayectorias por cohorte coloreadas por cluster de trayectoria,
+# con banda de promedio global como referencia de comparación.
 
 if RAMA_TEMPORAL == 'B' and dim_usada in df_limpio.columns:
-    df_ts_plot = df_limpio.dropna(subset=['puntaje', 'fecha_realizacion'])
-    for _, row in muestra.iterrows():
+    df_ts_plot = df_limpio.dropna(subset=['puntaje', 'fecha_realizacion']).copy()
+
+    promedio_global = (df_ts_plot
+                       .groupby('fecha_realizacion')['puntaje']
+                       .mean()
+                       .reset_index()
+                       .sort_values('fecha_realizacion'))
+
+    usa_cluster = 'cluster_trayectoria' in series_df.columns
+    n_paleta = max(series_df['cluster_trayectoria'].nunique()
+                   if usa_cluster else len(series_df), 2)
+    paleta = plt.colormaps['tab10'].resampled(n_paleta)
+
+    fig, ax = plt.subplots(figsize=(14, 6))
+
+    ax.plot(pd.to_datetime(promedio_global['fecha_realizacion']),
+            promedio_global['puntaje'],
+            color='black', linewidth=2.5, linestyle='--',
+            zorder=5, label='Promedio global')
+
+    for i, (_, row) in enumerate(series_df.iterrows()):
         subset = (df_ts_plot[df_ts_plot[dim_usada] == row['grupo']]
                   .sort_values('fecha_realizacion'))
-        if len(subset) >= 2:
-            puntajes_m = (subset.groupby('fecha_realizacion')['puntaje']
-                         .mean().reset_index().sort_values('fecha_realizacion'))
-            plt.plot(pd.to_datetime(puntajes_m['fecha_realizacion']),
-                     puntajes_m['puntaje'], 'o-',
-                     alpha=0.7, linewidth=1.5, label=str(row['grupo'])[:20])
-    plt.xlabel('Fecha de realización')
-    plt.xticks(rotation=30)
+        if len(subset) < 2:
+            continue
+
+        puntajes_m = (subset.groupby('fecha_realizacion')['puntaje']
+                     .mean().reset_index().sort_values('fecha_realizacion'))
+        fechas = pd.to_datetime(puntajes_m['fecha_realizacion'])
+        vals = puntajes_m['puntaje'].values
+
+        color_idx = (int(row['cluster_trayectoria']) - 1
+                     if usa_cluster and pd.notna(row.get('cluster_trayectoria')) else i)
+        color = paleta(color_idx % 10)
+
+        ax.plot(fechas, vals, 'o-', color=color, linewidth=1.6,
+                alpha=0.75, markersize=5)
+
+        sax_label = str(row.get('secuencia_sax', ''))
+        nombre_grupo = str(row['grupo'])[:18]
+        ax.annotate(f"{nombre_grupo}\\n({sax_label})",
+                    xy=(fechas.iloc[-1], vals[-1]),
+                    xytext=(5, 0), textcoords='offset points',
+                    fontsize=6.5, va='center', color=color)
+
+    if usa_cluster:
+        handles_cl = []
+        for cl in sorted(series_df['cluster_trayectoria'].dropna().unique()):
+            c = paleta((int(cl) - 1) % 10)
+            handles_cl.append(plt.Line2D([0], [0], color=c, linewidth=2,
+                                          label=f'Trayectoria tipo {int(cl)}'))
+        handles_cl.append(plt.Line2D([0], [0], color='black', linewidth=2.5,
+                                      linestyle='--', label='Promedio global'))
+        ax.legend(handles=handles_cl, loc='upper left', fontsize=8, framealpha=0.9)
+
+    ax.set_title(f'Evolución del puntaje promedio por {dim_usada}\\n'
+                 f'(cada línea = una {dim_usada}; colores = grupos de trayectoria similar)',
+                 fontsize=12, fontweight='bold')
+    ax.set_xlabel('Fecha de realización')
+    ax.set_ylabel('Puntaje promedio')
+    ax.xaxis.set_tick_params(rotation=30)
+
+    import matplotlib.dates as mdates
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%b %Y'))
+    ax.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=8))
+
+    fig.tight_layout()
+    plt.show()
+
 else:
-    for _, row in muestra.iterrows():
-        plt.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2,
-                 label=str(row.get('grupo', row['id']))[:20])
-    plt.xlabel('Índice temporal')
-
-plt.title(f'Trayectorias de puntaje por {dim_usada} (muestra)')
-plt.ylabel('Puntaje')
-plt.legend(fontsize=7, bbox_to_anchor=(1.01, 1))
-plt.tight_layout()
-plt.show()
-
-series_df['secuencia_sax'].value_counts().head(12).plot(kind='barh', color='purple')
-plt.title('Secuencias SAX más frecuentes (breakpoints globales)')
-plt.gca().invert_yaxis()
-plt.tight_layout()
-plt.show()
-
-if patrones_3:
-    items = list(patrones_3.keys())[:10]
-    vals = [patrones_3[k] for k in items]
-    plt.barh(items, vals, color='darkorange')
-    plt.xlabel('Soporte relativo')
-    plt.title('Sub-secuencias frecuentes (Lossy Counting)')
-    plt.gca().invert_yaxis()
+    fig, ax = plt.subplots(figsize=(12, 5))
+    for _, row in series_df.head(min(12, len(series_df))).iterrows():
+        ax.plot(row['serie_puntaje'], alpha=0.55, linewidth=1.2,
+                label=str(row.get('grupo', row['id']))[:20])
+    ax.set_xlabel('Índice temporal')
+    ax.set_ylabel('Puntaje')
+    ax.set_title('Trayectorias de puntaje (muestra)', fontweight='bold')
+    ax.legend(fontsize=7, bbox_to_anchor=(1.01, 1))
     plt.tight_layout()
     plt.show()
+"""))
+
+cells.append(code("""# Propósito: visualización interpretada de sub-secuencias frecuentes (Lossy Counting).
+# Colores semánticos: verde=mejora, rojo=deterioro, gris=estable, naranja=fluctúa.
+
+def color_tendencia(subsec):
+    partes = subsec.split('-')
+    mapa = {'Bajo': 0, 'Medio': 1, 'Alto': 2}
+    vals = [mapa.get(p, 1) for p in partes]
+    if len(vals) < 2: return '#95A5A6'
+    if vals[-1] > vals[0]: return '#27AE60'
+    if vals[-1] < vals[0]: return '#E74C3C'
+    if max(vals) - min(vals) == 0: return '#3498DB'
+    return '#E67E22'
+
+todos_patrones = {}
+todos_patrones.update(patrones_2)
+todos_patrones.update(patrones_3)
+
+if todos_patrones:
+    top_p = dict(sorted(todos_patrones.items(), key=lambda x: -x[1])[:15])
+    etq = list(top_p.keys())
+    sop = list(top_p.values())
+    cols = [color_tendencia(e) for e in etq]
+
+    fig, ax = plt.subplots(figsize=(11, max(5, len(top_p) * 0.55)))
+    bars = ax.barh(etq[::-1], [s * 100 for s in sop[::-1]],
+                   color=cols[::-1], edgecolor='white', height=0.65)
+
+    for bar, (k, v) in zip(bars, list(reversed(list(top_p.items())))):
+        cohortes_aprox = round(v * n_series)
+        ax.text(bar.get_width() + 0.5,
+                bar.get_y() + bar.get_height() / 2,
+                f'{v:.0%} (~{cohortes_aprox} de {n_series})',
+                va='center', fontsize=8.5)
+
+    ax.set_xlabel('Soporte relativo (%)', fontsize=10)
+    ax.set_xlim(0, 115)
+    ax.set_title('Sub-secuencias académicas más frecuentes — Lossy Counting\\n'
+                 'Longitud 2 y 3 | Verde=mejora · Rojo=deterioro · Azul=estable · Naranja=fluctuante',
+                 fontsize=11, fontweight='bold')
+
+    from matplotlib.patches import Patch
+    ax.legend(handles=[
+        Patch(color='#27AE60', label='↑ Mejora'),
+        Patch(color='#E74C3C', label='↓ Deterioro'),
+        Patch(color='#3498DB', label='→ Estable'),
+        Patch(color='#E67E22', label='↕ Fluctúa'),
+    ], loc='lower right', fontsize=9)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    plt.tight_layout()
+    plt.show()
+
+    print("\\n📋 ¿Qué cohortes muestran cada patrón?")
+    print("─" * 55)
+    for patron in list(top_p.keys())[:8]:
+        cohortes_con_patron = [
+            str(row['grupo']) for _, row in series_df.iterrows()
+            if patron in str(row.get('secuencia_sax', ''))
+        ]
+        print(f"  '{patron}'  →  {', '.join(cohortes_con_patron[:6])}"
+              f"{'...' if len(cohortes_con_patron) > 6 else ''}")
+else:
+    print("ℹ️  Lossy Counting: sin patrones con el soporte mínimo configurado.")
+    print(f"   Corpus de series: {n_series} | ε={EPSILON_LC} | σ_min={SIGMA_MIN}")
+    print(f"   Con tan pocas series, todos los patrones son igualmente 'frecuentes'.")
+    print(f"   Ver tabla de secuencias SAX completas arriba para la interpretación.")
+"""))
+
+cells.append(md("""#### Interpretación de los patrones encontrados
+
+Las sub-secuencias más frecuentes describen los "movimientos" típicos de rendimiento entre períodos consecutivos. Un alto soporte (cercano al 100%) en un patrón indica que **casi todas las cohortes** experimentaron ese tipo de transición en algún momento.
+
+Recuerda: con 12 cohortes, estos resultados son **exploratorios**. No son suficientes para hacer generalizaciones estadísticas, pero sí para identificar tendencias que justifiquen un análisis más profundo con más datos.
 """))
 
 cells.append(md("""### Resumen ejecutivo — Fase 4
